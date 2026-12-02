@@ -1,0 +1,140 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+    background-color: #f5f8f7;
+    color: #08211b;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(10, 92, 54, 0.22);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(10, 92, 54, 0.38);
+}
+
+/* Knowledge graph edge flow animation */
+@keyframes dashFlow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+.edge-animated {
+  stroke-dasharray: 6 8;
+  animation: dashFlow 1.4s linear infinite;
+}
+
+/* Deep Pine -> Dusty Blossom gradient backdrop */
+.pine-hero-bg {
+  background:
+    radial-gradient(circle at 86% 20%, rgba(255, 105, 180, 0.26) 0%, transparent 46%),
+    radial-gradient(circle at 12% 84%, rgba(18, 122, 74, 0.42) 0%, transparent 52%),
+    linear-gradient(135deg, #063b22 0%, #0a5c36 55%, #116f45 100%);
+}
+
+/* Directional Hero Cover Photo Scrim (keeps left text crisp while revealing students on right) */
+.hero-photo-scrim {
+  background:
+    radial-gradient(circle at 88% 22%, rgba(255, 105, 180, 0.32) 0%, transparent 44%),
+    linear-gradient(
+      108deg,
+      rgba(6, 59, 34, 0.95) 0%,
+      rgba(10, 92, 54, 0.89) 46%,
+      rgba(14, 110, 66, 0.58) 76%,
+      rgba(255, 105, 180, 0.34) 100%
+    );
+}
+
+/* Soft cover scrim for inner banners & split panels */
+.cover-scrim-pine {
+  background: linear-gradient(
+    115deg,
+    rgba(6, 59, 34, 0.93) 0%,
+    rgba(10, 92, 54, 0.84) 55%,
+    rgba(18, 122, 74, 0.64) 85%,
+    rgba(255, 105, 180, 0.36) 100%
+  );
+}
+
+/* Subtle section alternation matching #f5f8f7 / #edf4f1 */
+.section-mint {
+  background-color: #edf4f1;
+}
+
+/* 3D Layered Elevation & Interactive Tilt System */
+.card-3d {
+  --gx: 50%;
+  --gy: 50%;
+  --glare-opacity: 0;
+  transform-style: preserve-3d;
+  will-change: transform;
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s ease;
+  box-shadow:
+    0 12px 28px -12px rgba(10, 92, 54, 0.13),
+    0 2px 6px -1px rgba(10, 92, 54, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.card-3d:hover {
+  border-color: #8ab8aa;
+  box-shadow:
+    0 24px 48px -14px rgba(10, 92, 54, 0.24),
+    0 6px 16px -4px rgba(255, 105, 180, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.card-3d-glare {
+  opacity: var(--glare-opacity, 0);
+  transition: opacity 0.25s ease;
+  background: radial-gradient(
+    circle at var(--gx, 50%) var(--gy, 50%),
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 105, 180, 0.08) 32%,
+    transparent 65%
+  );
+}
+
+/* Subtle 3D float for buttons & stat strips */
+.elevate-3d {
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow:
+    0 16px 36px -14px rgba(10, 92, 54, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+/* Pink CTA glow */
+.btn-blossom-glow {
+  box-shadow: 0 10px 26px -6px rgba(255, 105, 180, 0.55);
+}
+.btn-blossom-glow:hover {
+  box-shadow: 0 14px 32px -6px rgba(255, 105, 180, 0.68);
+}
