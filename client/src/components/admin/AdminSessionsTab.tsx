@@ -15,7 +15,8 @@ const BOOKING_STATUS_LABEL: Record<Booking['status'], string> = {
 };
 
 const SOS_STATUS_LABEL: Record<SosTicket['status'], string> = {
-  OPEN: 'Đang chờ tiếp nhận',
+  OPEN: 'Điều động khẩn 20p',
+  WAITING: 'Hàng chờ · Tiếp tục đợi',
   CLAIMED: 'Đang hỗ trợ',
   RESOLVED: 'Hoàn tất hỗ trợ',
   EXPIRED: 'Hết thời gian',
@@ -146,7 +147,9 @@ export const AdminSessionsTab: React.FC<Props> = ({ bookings, sosTickets }) => {
                               ? 'bg-emerald-100 text-emerald-800'
                               : t.status === 'CLAIMED'
                                 ? 'bg-[#0A5C36] text-white'
-                                : 'bg-rose-50 text-rose-700'
+                                : t.status === 'WAITING'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-rose-50 text-rose-700'
                           }`}
                         >
                           {SOS_STATUS_LABEL[t.status] || t.status}

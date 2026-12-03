@@ -127,7 +127,7 @@ export interface BookingDoc {
   completedAt?: string;
 }
 
-export type SosStatus = 'OPEN' | 'CLAIMED' | 'RESOLVED' | 'EXPIRED';
+export type SosStatus = 'OPEN' | 'WAITING' | 'CLAIMED' | 'RESOLVED' | 'EXPIRED';
 
 export interface SosTicketDoc {
   id: string;
@@ -139,6 +139,12 @@ export interface SosTicketDoc {
   title: string;
   description: string;
   status: SosStatus;
+  dispatchWindowMinutes?: number;
+  dispatchExpiresAt?: string;
+  dispatchRound?: number;
+  dispatchedMentorCount?: number;
+  lastDispatchedAt?: string;
+  returnedToQueueAt?: string;
   mentorId?: string;
   mentorName?: string;
   mentorStudentId?: string;

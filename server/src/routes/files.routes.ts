@@ -28,8 +28,11 @@ router.get('/*', async (req, res) => {
     const meta = await ocs.headObject(env.synapse.ocsBucket, key).catch(() => null);
     const bytes = await ocs.getObject(env.synapse.ocsBucket, key);
     const fileName = path.basename(key).replace(/["\r\n]/g, '_');
+    const contentType = key.toLowerCase().endsWith('.pdf')
+      ? 'application/pdf'
+      : meta?.contentType || 'application/octet-stream';
 
-    res.setHeader('Content-Type', meta?.contentType || 'application/octet-stream');
+    res.setHeader('Content-Type', contentType);
     res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
     res.setHeader('Cache-Control', 'private, max-age=3600');
     res.send(Buffer.from(bytes));

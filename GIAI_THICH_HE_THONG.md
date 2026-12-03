@@ -119,22 +119,26 @@ Unimentor được thiết kế theo mô hình **Ứng dụng Tầng 2 (Tier-2 A
 2. `matchTopMentors()` kết hợp **Faststore Cache + Vector Search + Hybrid Search + Lexical Boost + LLM Rerank** trả về Top 3 Cố vấn kèm lý do cụ thể và **3 câu hỏi mẫu**.
 3. Chọn câu hỏi mẫu để trao đổi với **AI Twin 24/7** (`MentorDetailPage.tsx`), có trích dẫn nguồn CV và bộ định tuyến `Decision-2.0` gợi ý đặt lịch gặp Cố vấn trực tiếp khi câu hỏi cần phân tích chuyên sâu.
 
-### Luồng C: Hỗ trợ khẩn cấp SOS 15 phút (Điều phối chống trùng lặp)
+### Luồng C: Điều động hỗ trợ khẩn cấp SOS 20 phút & Hàng chờ
 ```text
-Học viên gửi yêu cầu SOS ──► Lưu ticket (OPEN) vào SynapseBase
-                           └──► SynapseStream phát SOS_CREATED tới các Cố vấn trực tuyến
+Học viên gửi yêu cầu SOS 20p ──► Lưu ticket (OPEN, dispatchExpiresAt=+20p) vào SynapseBase
+                              └──► Ưu tiên điều động & thông báo khẩn cấp tới Cố vấn trực tuyến qua SynapseStream + SynapseNotifications
 
-Cố vấn A & Cố vấn B cùng chọn "Tiếp nhận phiên" tại cùng thời điểm:
+Trường hợp 1 — Có Cố vấn tiếp nhận (trong 20p hoặc từ hàng chờ WAITING):
   ├──► Cố vấn A: faststore.lockAcquire('unimentor-sos-claim-<id>', { waitMs: 0 }) ──► acquired: TRUE
-  │     └──► Ghi status='CLAIMED', expiresAt=+15p với ifVersion ──► HTTP 200 thành công
-  │     └──► SynapseStream phát SOS_CLAIMED ──► Mở phòng trao đổi đếm ngược 15:00
+  │     └──► Ghi status='CLAIMED', expiresAt=+20p với ifVersion ──► HTTP 200 thành công
+  │     └──► SynapseStream phát SOS_CLAIMED ──► Mở phòng trao đổi đếm ngược 20:00
   └──► Cố vấn B: lockAcquire(..., { waitMs: 0 }) ──► acquired: FALSE ──► HTTP 409 ALREADY_CLAIMED
+
+Trường hợp 2 — Hết 20 phút chưa có Cố vấn nhận:
+  └──► Worker giám sát tự động chuyển status='WAITING' (lui về hàng chờ tiếp tục đợi)
+       └──► Phát SOS_WAITING qua SynapseStream + thông báo Học viên (Học viên có thể đợi hoặc bấm Điều động lại 20p)
 ```
 
-### Luồng D: Lịch tuần 1–1, Chat Realtime & Auto-Roadmap
-1. Cố vấn chọn các khung giờ bận trên lưới tuần 7 ngày kiểu Google Calendar (`SessionsPage.tsx`); Học viên xem và đặt các khung giờ còn trống (`MentorDetailPage.tsx`) được bảo vệ bằng Faststore Lock.
-2. Cố vấn xác nhận (`CONFIRMED`) → mở khóa phòng Chat 1–1 realtime qua **SynapseStream/SSE**, hỗ trợ gửi ảnh/tệp lưu trên **SynapseOCS**.
-3. Cố vấn đánh dấu hoàn tất (`COMPLETED`) → **SynapseInference** trích xuất Checklist lộ trình có hạn chót (`unimentor_roadmaps`), **SynapseQueue** hẹn nhắc tiến độ tự động, **SynapseFlow** ghi nhận workflow, **Property Graph** thêm cạnh `MENTORED` và mở biểu mẫu đánh giá 1–5 sao.
+### Luồng D: Đồng bộ lịch tuần 1–1 Mentor ↔ Mentee, Tài liệu PDF & Auto-Roadmap
+1. Cố vấn chọn khung giờ bận trên lưới tuần 7 ngày (`SessionsPage.tsx`); Học viên chọn khung giờ trống trên `MentorDetailPage.tsx` và theo dõi lịch đã đặt trên lưới tuần đồng bộ (`GET /api/bookings/mentee-schedule`). Mọi thao tác đặt, xác nhận, từ chối hay đổi lịch bận đều phát `MENTOR_SCHEDULE_UPDATED` qua **SynapseStream/SSE** để hai phía cập nhật tức thì, đồng thời chống đặt trùng cả phía Cố vấn lẫn Học viên.
+2. Toàn bộ CV, hồ sơ cố vấn và tài liệu học tập được chuẩn hóa **định dạng PDF (.pdf)** (`server/src/utils/pdf.ts`) lưu trên **SynapseOCS** (`application/pdf`) và hiển thị trực tiếp trên trình duyệt qua `/api/files/*`.
+3. Cố vấn xác nhận (`CONFIRMED`) → mở khóa phòng Chat 1–1 realtime hỗ trợ gửi tài liệu PDF/ảnh. Khi hoàn tất (`COMPLETED`) → **SynapseInference** trích xuất Checklist lộ trình có hạn chót (`unimentor_roadmaps`), **SynapseQueue** hẹn nhắc tiến độ tự động, **SynapseFlow** ghi nhận workflow, **Property Graph** thêm cạnh `MENTORED` và mở biểu mẫu đánh giá 1–5 sao.
 
 ### Luồng E: Cây gia phả tri thức (Mentorship Knowledge Graph)
 - Mỗi phiên cố vấn 1–1 hoặc SOS hoàn tất tự động cập nhật cạnh `MENTORED` trên `unimentor_graph`, trực quan hóa sự lan tỏa tri thức nhiều thế hệ `F0 → F1 → F2 → F3`.

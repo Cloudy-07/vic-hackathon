@@ -15,7 +15,7 @@ import sosRoutes from './routes/sos.routes';
 import systemRoutes from './routes/system.routes';
 import { bootstrapSynapseInfrastructure } from './synapse/bootstrap';
 import { startSynapseStreamTailer } from './synapse/realtime';
-import { startRoadmapReminderWorker } from './synapse/workers';
+import { startRoadmapReminderWorker, startSosDispatchMonitor } from './synapse/workers';
 
 const app = express();
 
@@ -93,6 +93,7 @@ async function start() {
     }
     startSynapseStreamTailer();
     startRoadmapReminderWorker();
+    startSosDispatchMonitor();
   } else {
     console.warn(`⚠️  Chưa kết nối được SynapseOne: ${boot.warnings[0]}`);
     console.warn('   Vui lòng cập nhật SYNAPSEONE_API_KEY vào d:\\VIC hackathon\\.env rồi khởi động lại hoặc chọn "Thử kết nối lại" trên giao diện.');

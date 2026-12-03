@@ -3,23 +3,27 @@ import { useSearchParams } from 'react-router-dom';
 import {
   CheckCircle2,
   Clock,
+  Hourglass,
+  Loader2,
   Lock,
   Paperclip,
   Radio,
+  RefreshCw,
   Send,
   ShieldAlert,
   Sparkles,
   Users,
-  Zap,
-  Loader2,
   X,
+  Zap,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
 import { ChatMessage, SOS_TAGS, SosTicket } from '../types';
 
+const SOS_TOTAL_SECONDS = 20 * 60; // 20 phút = 1200 giây
+
 function formatCountdown(expiresAt?: string): { text: string; secondsLeft: number } {
-  if (!expiresAt) return { text: '15:00', secondsLeft: 900 };
+  if (!expiresAt) return { text: '20:00', secondsLeft: SOS_TOTAL_SECONDS };
   const diff = Math.max(0, Math.floor((Date.parse(expiresAt) - Date.now()) / 1000));
   const mins = String(Math.floor(diff / 60)).padStart(2, '0');
   const secs = String(diff % 60).padStart(2, '0');
@@ -34,16 +38,14 @@ export const SosPage: React.FC = () => {
   const [onlineCount, setOnlineCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
-  // Create SOS form
   const [tag, setTag] = useState<string>('React');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [creating, setCreating] = useState(false);
 
-  // Claiming state
   const [claimingId, setClaimingId] = useState<string | null>(null);
+  const [actionId, setActionId] = useState<string | null>(null);
 
-  // Active SOS Chat Room
   const [activeTicketId, setActiveTicketId] = useState<string>(searchParams.get('ticket') || '');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
@@ -66,7 +68,7 @@ export const SosPage: React.FC = () => {
         const mineActive = list.find(
           (t) =>
             (t.menteeId === user?.id || t.mentorId === user?.id) &&
-            (t.status === 'CLAIMED' || t.status === 'OPEN')
+            (t.status === 'CLAIMED' || t.status === 'OPEN' || t.status === 'WAITING')
         );
         return mineActive?.id || prev;
       });
@@ -99,21 +101,27 @@ export const SosPage: React.FC = () => {
     }
   }, [activeTicketId, loadMessages, setSearchParams]);
 
-  // Countdown tick every second
   useEffect(() => {
     const t = setInterval(() => setTickNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
 
-  // Live SynapseStream SSE subscription!
+  // Live SynapseStream SSE subscription (OPEN / WAITING / REDISPATCHED / CLAIMED / RESOLVED)
   useEffect(() => {
     return subscribeRealtime((ev) => {
-      if (ev.eventType === 'SOS_CREATED') {
-        const created = ev.data as SosTicket;
-        setTickets((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
-      } else if (ev.eventType === 'SOS_CLAIMED' || ev.eventType === 'SOS_RESOLVED') {
+      if (
+        ev.eventType === 'SOS_CREATED' ||
+        ev.eventType === 'SOS_WAITING' ||
+        ev.eventType === 'SOS_REDISPATCHED' ||
+        ev.eventType === 'SOS_CLAIMED' ||
+        ev.eventType === 'SOS_RESOLVED'
+      ) {
         const updated = ev.data as SosTicket;
-        setTickets((prev) => [updated, ...prev.filter((t) => t.id !== updated.id)].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+        setTickets((prev) =>
+          [updated, ...prev.filter((t) => t.id !== updated.id)].sort((a, b) =>
+            b.createdAt.localeCompare(a.createdAt)
+          )
+        );
         if (ev.eventType === 'SOS_CLAIMED' && (updated.menteeId === user?.id || updated.mentorId === user?.id)) {
           setActiveTicketId(updated.id);
           loadMessages(updated.id);
@@ -145,12 +153,12 @@ export const SosPage: React.FC = () => {
       setDescription('');
       setActiveTicketId(res.ticket.id);
       pushToast(
-        '🚨 Đã phát tín hiệu SOS 15 phút!',
-        'SynapseStream đang đẩy cảnh báo realtime tới các Mentor online đúng chuyên môn.',
+        '🚨 Đã kích hoạt điều động khẩn cấp 20 phút',
+        `Hệ thống đang gửi cảnh báo ưu tiên tới ${res.ticket.dispatchedMentorCount || onlineCount} Cố vấn để tiếp nhận nhanh nhất.`,
         'blossom'
       );
     } catch (err) {
-      pushToast('Không thể phát SOS', (err as Error).message, 'error');
+      pushToast('Không thể gửi yêu cầu SOS', (err as Error).message, 'error');
     } finally {
       setCreating(false);
     }
@@ -167,7 +175,7 @@ export const SosPage: React.FC = () => {
       await loadMessages(ticketId);
       pushToast(
         '⚡ Tiếp nhận phiên hỗ trợ thành công',
-        'Phòng trao đổi đếm ngược 15 phút đã mở — khóa đồng thời đã xác nhận quyền tiếp nhận cho bạn.'
+        'Phòng trao đổi đếm ngược 20 phút đã mở — khóa đồng thời Faststore đã xác nhận quyền tiếp nhận cho bạn.'
       );
     } catch (err) {
       pushToast('Không thể tiếp nhận phiên', (err as Error).message, 'error');
@@ -177,15 +185,48 @@ export const SosPage: React.FC = () => {
     }
   };
 
+  const handleStepBackToQueue = async (ticketId: string) => {
+    setActionId(ticketId);
+    try {
+      const res = await apiRequest<{ ticket: SosTicket }>(`/api/sos/${ticketId}/wait`, { method: 'POST' });
+      setTickets((prev) => prev.map((t) => (t.id === ticketId ? res.ticket : t)));
+      pushToast(
+        'Đã chuyển yêu cầu về hàng chờ',
+        'Yêu cầu vẫn mở để Cố vấn phù hợp tiếp nhận ngay khi trực tuyến.'
+      );
+    } catch (err) {
+      pushToast('Không thể chuyển về hàng chờ', (err as Error).message, 'error');
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  const handleRedispatchSos = async (ticketId: string) => {
+    setActionId(ticketId);
+    try {
+      const res = await apiRequest<{ ticket: SosTicket }>(`/api/sos/${ticketId}/redispatch`, { method: 'POST' });
+      setTickets((prev) => prev.map((t) => (t.id === ticketId ? res.ticket : t)));
+      pushToast(
+        `🚨 Đã kích hoạt điều động khẩn cấp Đợt #${res.ticket.dispatchRound || 2} (20 phút)`,
+        'Thông báo ưu tiên đã được gửi lại tới các Cố vấn trực tuyến.',
+        'blossom'
+      );
+    } catch (err) {
+      pushToast('Không thể điều động lại', (err as Error).message, 'error');
+    } finally {
+      setActionId(null);
+    }
+  };
+
   const handleResolveSos = async (ticketId: string) => {
     try {
       const res = await apiRequest<{ ticket: SosTicket }>(`/api/sos/${ticketId}/resolve`, {
         method: 'POST',
       });
       setTickets((prev) => prev.map((t) => (t.id === ticketId ? res.ticket : t)));
-      pushToast('✅ Đã đóng phiên SOS!', 'Hệ thống đã tự động ghi nhận kết nối vào Cây gia phả tri thức.');
+      pushToast('✅ Đã hoàn tất phiên SOS', 'Hệ thống đã tự động ghi nhận kết nối vào Cây gia phả tri thức.');
     } catch (err) {
-      pushToast('Lỗi đóng phiên SOS', (err as Error).message, 'error');
+      pushToast('Lỗi hoàn tất phiên SOS', (err as Error).message, 'error');
     }
   };
 
@@ -212,28 +253,45 @@ export const SosPage: React.FC = () => {
     }
   };
 
-  const activeTicket = tickets.find((t) => t.id === activeTicketId) || null;
+  // Auto-refresh tickets when an OPEN urgent window counts down to 00:00 so backend transitions it to WAITING
+  const activeTicketRaw = tickets.find((t) => t.id === activeTicketId) || null;
+  const dispatchCountdown = formatCountdown(activeTicketRaw?.dispatchExpiresAt);
+  const sessionCountdown = formatCountdown(activeTicketRaw?.expiresAt);
+
+  useEffect(() => {
+    if (activeTicketRaw?.status === 'OPEN' && activeTicketRaw.dispatchExpiresAt && dispatchCountdown.secondsLeft === 0) {
+      loadTickets();
+    }
+  }, [activeTicketRaw?.status, activeTicketRaw?.dispatchExpiresAt, dispatchCountdown.secondsLeft, loadTickets]);
+
+  const activeTicket =
+    activeTicketRaw &&
+    activeTicketRaw.status === 'OPEN' &&
+    activeTicketRaw.dispatchExpiresAt &&
+    dispatchCountdown.secondsLeft === 0
+      ? { ...activeTicketRaw, status: 'WAITING' as const }
+      : activeTicketRaw;
+
   const canChatInActive =
     activeTicket &&
     (activeTicket.menteeId === user?.id || activeTicket.mentorId === user?.id) &&
-    activeTicket.status !== 'OPEN';
+    activeTicket.status !== 'OPEN' &&
+    activeTicket.status !== 'WAITING';
 
-  // Use tickNow so countdown recalculates every second
   void tickNow;
-  const countdown = formatCountdown(activeTicket?.expiresAt);
 
   return (
     <div className="space-y-6">
-      {/* Top SOS Banner */}
+      {/* Top SOS 20-Minute Urgent Dispatch Banner */}
       <div className="rounded-3xl bg-gradient-to-r from-pine-700 via-pine-600 to-blossom-600 p-6 text-white shadow-xl flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-xs font-bold backdrop-blur">
             <Zap className="h-3.5 w-3.5 text-blossom-200" />
-            <span>Hỗ trợ học thuật khẩn cấp · 15:00</span>
+            <span>Điều động hỗ trợ khẩn cấp · Cửa sổ 20:00</span>
           </div>
-          <h1 className="mt-2.5 text-2xl font-extrabold">Giải đáp chuyên môn & Xử lý sự cố trong 15 phút</h1>
-          <p className="mt-1 text-xs sm:text-sm text-white/90">
-            Gửi yêu cầu theo lĩnh vực để kết nối trực tiếp với Cố vấn đang trực tuyến trong phòng trao đổi riêng tư.
+          <h1 className="mt-2.5 text-2xl font-extrabold">Điều động Cố vấn khẩn cấp trong 20 phút</h1>
+          <p className="mt-1 max-w-2xl text-xs sm:text-sm text-white/90">
+            Trong 20 phút đầu, hệ thống ưu tiên điều động và gửi cảnh báo khẩn cấp tới các Cố vấn để tiếp nhận nhanh nhất. Nếu chưa có Cố vấn nhận, yêu cầu sẽ tự động lui về hàng chờ và tiếp tục đợi.
           </p>
         </div>
 
@@ -242,7 +300,7 @@ export const SosPage: React.FC = () => {
             <p className="text-lg font-extrabold flex items-center justify-center gap-1.5">
               <Users className="h-4 w-4 text-blossom-200" /> {onlineCount}
             </p>
-            <p className="text-[10px] text-white/80">Mentor Online</p>
+            <p className="text-[10px] text-white/80">Cố vấn Online</p>
           </div>
 
           <div className="rounded-2xl bg-white/15 backdrop-blur px-4 py-2.5 border border-white/20 text-center">
@@ -269,11 +327,10 @@ export const SosPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Main 12-col Layout: Left = Call SOS + Radar List | Right = 15-min Countdown Chat Room */}
+      {/* Main 12-col Layout */}
       <div className="grid gap-6 lg:grid-cols-12">
         {/* LEFT COLUMN */}
         <div className="min-w-0 lg:col-span-5 space-y-5">
-          {/* Emergency SOS Form (Every member/mentee can call SOS) */}
           <form onSubmit={handleCreateSos} className="rounded-3xl border border-blossom-200 bg-white p-5 shadow-card space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
@@ -282,7 +339,9 @@ export const SosPage: React.FC = () => {
                 </span>
                 Gửi yêu cầu hỗ trợ khẩn cấp
               </h2>
-              <span className="text-[11px] font-semibold text-blossom-600">Phiên 15 phút</span>
+              <span className="rounded-full bg-blossom-50 border border-blossom-200 px-2.5 py-0.5 text-[11px] font-bold text-blossom-600">
+                Điều động 20 phút
+              </span>
             </div>
 
             <div>
@@ -334,7 +393,7 @@ export const SosPage: React.FC = () => {
               className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-blossom-500 px-4 py-3 text-xs font-extrabold text-white shadow-lg shadow-blossom-500/25 hover:bg-blossom-600 disabled:opacity-50 transition animate-pulse-soft"
             >
               {creating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
-              {creating ? 'Đang gửi yêu cầu hỗ trợ...' : 'GỬI YÊU CẦU HỖ TRỢ KHẨN CẤP'}
+              {creating ? 'Đang điều động khẩn cấp tới Cố vấn...' : 'GỬI YÊU CẦU ĐIỀU ĐỘNG KHẨN CẤP (20 PHÚT)'}
             </button>
           </form>
 
@@ -354,14 +413,16 @@ export const SosPage: React.FC = () => {
               <div className="py-8 text-center text-xs text-[#708c84]">Đang tải danh sách yêu cầu SOS...</div>
             ) : tickets.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-[#d2e4de] bg-[#f5f8f7] p-6 text-center text-xs text-[#4e6b63]">
-                Hiện chưa có yêu cầu SOS nào. Bạn có thể tạo một yêu cầu ở biểu mẫu phía trên để kết nối trực tiếp với Cố vấn trực tuyến.
+                Hiện chưa có yêu cầu SOS nào. Gửi yêu cầu phía trên để điều động Cố vấn trong 20 phút.
               </div>
             ) : (
               <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
                 {tickets.map((t) => {
                   const isMine = t.menteeId === user?.id || t.mentorId === user?.id;
                   const isSelected = activeTicketId === t.id;
-                  const canClaim = user?.isMentor && t.status === 'OPEN' && t.menteeId !== user.id;
+                  const canClaim =
+                    user?.isMentor && (t.status === 'OPEN' || t.status === 'WAITING') && t.menteeId !== user.id;
+                  const itemDispatch = t.status === 'OPEN' ? formatCountdown(t.dispatchExpiresAt) : null;
 
                   return (
                     <div
@@ -379,17 +440,20 @@ export const SosPage: React.FC = () => {
                             #{t.tag}
                           </span>
                           {t.status === 'OPEN' && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-600">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-600">
                               <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-ping" />
-                              Đang chờ Mentor
+                              Khẩn cấp {itemDispatch ? itemDispatch.text : '20:00'}
+                            </span>
+                          )}
+                          {t.status === 'WAITING' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                              <Hourglass className="h-2.5 w-2.5" /> Hàng chờ · Tiếp tục đợi
                             </span>
                           )}
                           {t.status === 'CLAIMED' && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-pine-600 px-2 py-0.5 text-[10px] font-bold text-white">
                               <Lock className="h-2.5 w-2.5" />
-                              {t.mentorId === user?.id
-                                ? 'Bạn đang xử lý'
-                                : `Đã có người nhận (${t.mentorName})`}
+                              {t.mentorId === user?.id ? 'Bạn đang hỗ trợ' : `Đã có người nhận (${t.mentorName})`}
                             </span>
                           )}
                           {t.status === 'RESOLVED' && (
@@ -399,7 +463,7 @@ export const SosPage: React.FC = () => {
                           )}
                           {t.status === 'EXPIRED' && (
                             <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">
-                              Hết 15 phút
+                              Hết 20 phút
                             </span>
                           )}
                         </div>
@@ -437,7 +501,7 @@ export const SosPage: React.FC = () => {
                           <span className="inline-flex items-center gap-1 rounded-xl bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-500">
                             <Lock className="h-3 w-3" /> Đã có Cố vấn tiếp nhận
                           </span>
-                        ) : isMine && t.status !== 'OPEN' ? (
+                        ) : isMine && t.status !== 'OPEN' && t.status !== 'WAITING' ? (
                           <span className="font-bold text-pine-600">Mở phòng trao đổi →</span>
                         ) : null}
                       </div>
@@ -449,7 +513,7 @@ export const SosPage: React.FC = () => {
           </div>
         </div>
 
-        {/* RIGHT COLUMN: Active 15-Minute Countdown Chat Room */}
+        {/* RIGHT COLUMN: Urgent Dispatch / Waiting Queue / 20-Minute Live Room */}
         <div className="min-w-0 lg:col-span-7">
           <div className="rounded-3xl border border-[#d2e4de] bg-white shadow-card overflow-hidden flex flex-col min-h-[600px]">
             {!activeTicket ? (
@@ -457,9 +521,9 @@ export const SosPage: React.FC = () => {
                 <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-[#fff0f7] text-[#FF69B4] border border-blossom-200 mb-4">
                   <Zap className="h-8 w-8" />
                 </div>
-                <h3 className="text-base font-extrabold text-[#08211b]">Phòng Hỗ trợ SOS 15 phút</h3>
-                <p className="mt-1.5 max-w-sm text-xs text-[#4e6b63] leading-relaxed">
-                  Gửi yêu cầu hỗ trợ ở cột bên trái hoặc chọn <strong>“Tiếp nhận phiên”</strong> (với tài khoản Cố vấn) để mở phòng trao đổi đếm ngược 15 phút theo thời gian thực.
+                <h3 className="text-base font-extrabold text-[#08211b]">Phòng Điều động & Hỗ trợ SOS 20 phút</h3>
+                <p className="mt-1.5 max-w-md text-xs text-[#4e6b63] leading-relaxed">
+                  Gửi yêu cầu ở cột bên trái để hệ thống điều động Cố vấn khẩn cấp trong <strong>20 phút</strong>. Nếu chưa có Cố vấn tiếp nhận, yêu cầu sẽ tự động lui về hàng chờ để tiếp tục đợi mà không bị mất.
                 </p>
                 <div className="mt-5 inline-flex items-center gap-2 rounded-2xl bg-[#eaf4f1] border border-[#d2e4de] px-4 py-2 text-[11px] font-semibold text-[#0A5C36]">
                   <ShieldAlert className="h-4 w-4 text-[#0A5C36]" />
@@ -467,33 +531,128 @@ export const SosPage: React.FC = () => {
                 </div>
               </div>
             ) : activeTicket.status === 'OPEN' ? (
-              <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
+              <div className="flex-1 flex flex-col items-center justify-center p-8 sm:p-10 text-center">
                 <div className="relative flex h-20 w-20 items-center justify-center rounded-full bg-blossom-50 text-blossom-500 mb-5">
                   <span className="absolute inset-0 animate-ping rounded-full bg-blossom-300/40" />
                   <Radio className="h-9 w-9 relative z-10" />
                 </div>
-                <span className="rounded-full bg-blossom-100 px-3 py-1 text-xs font-bold text-blossom-600">
-                  #{activeTicket.tag}
-                </span>
+
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <span className="rounded-full bg-blossom-100 px-3 py-1 text-xs font-bold text-blossom-600">
+                    #{activeTicket.tag}
+                  </span>
+                  <span className="rounded-full bg-rose-50 border border-rose-200 px-3 py-1 text-xs font-bold text-rose-700">
+                    Đợt điều động khẩn cấp #{activeTicket.dispatchRound || 1}
+                  </span>
+                </div>
+
                 <h3 className="mt-3 text-lg font-extrabold text-slate-900">{activeTicket.title}</h3>
                 <p className="mt-1.5 max-w-md text-xs text-slate-600">{activeTicket.description}</p>
-                <p className="mt-4 text-xs font-semibold text-pine-700 flex items-center gap-2">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Đang gửi thông báo thời gian thực tới {onlineCount} Cố vấn trực tuyến... Phòng trao đổi sẽ tự động mở khi có Cố vấn tiếp nhận.
-                </p>
+
+                {/* Live 20:00 Urgent Dispatch Window Countdown */}
+                <div className="mt-5 w-full max-w-md rounded-2xl border border-blossom-200 bg-blossom-50/40 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-slate-700">Thời gian điều động khẩn cấp còn lại</span>
+                    <span className="inline-flex items-center gap-1 rounded-xl bg-blossom-500 px-3 py-1 font-mono text-sm font-extrabold text-white">
+                      <Clock className="h-3.5 w-3.5" />
+                      {dispatchCountdown.text}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-white border border-blossom-100">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#0A5C36] to-[#FF69B4] transition-all duration-1000"
+                      style={{ width: `${Math.min(100, (dispatchCountdown.secondsLeft / SOS_TOTAL_SECONDS) * 100)}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    Đã gửi cảnh báo khẩn cấp tới <strong>{activeTicket.dispatchedMentorCount || onlineCount} Cố vấn</strong> ưu tiên đúng chuyên môn. Hết 20 phút nếu chưa có người nhận, yêu cầu sẽ tự động lui về hàng chờ để tiếp tục đợi.
+                  </p>
+                </div>
+
                 {activeTicket.menteeId === user?.id && (
-                  <button
-                    type="button"
-                    onClick={() => handleResolveSos(activeTicket.id)}
-                    className="mt-4 rounded-xl border border-slate-200 bg-surface px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:border-rose-300 hover:text-rose-600 transition"
-                  >
-                    Hủy yêu cầu SOS này
-                  </button>
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={actionId === activeTicket.id}
+                      onClick={() => handleStepBackToQueue(activeTicket.id)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50 transition"
+                    >
+                      <Hourglass className="h-3.5 w-3.5" />
+                      Chuyển về hàng chờ ngay
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleResolveSos(activeTicket.id)}
+                      className="rounded-xl border border-slate-200 bg-surface px-3.5 py-2 text-xs font-semibold text-slate-600 hover:border-rose-300 hover:text-rose-600 transition"
+                    >
+                      Hủy yêu cầu SOS
+                    </button>
+                  </div>
                 )}
+              </div>
+            ) : activeTicket.status === 'WAITING' ? (
+              <div className="flex-1 flex flex-col items-center justify-center p-8 sm:p-10 text-center">
+                <div className="flex h-20 w-20 items-center justify-center rounded-full bg-amber-50 border border-amber-200 text-amber-600 mb-5">
+                  <Hourglass className="h-9 w-9" />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <span className="rounded-full bg-blossom-100 px-3 py-1 text-xs font-bold text-blossom-600">
+                    #{activeTicket.tag}
+                  </span>
+                  <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">
+                    Đang ở hàng chờ · Tiếp tục đợi Cố vấn
+                  </span>
+                </div>
+
+                <h3 className="mt-3 text-lg font-extrabold text-slate-900">{activeTicket.title}</h3>
+                <p className="mt-1.5 max-w-md text-xs text-slate-600">{activeTicket.description}</p>
+
+                <div className="mt-5 w-full max-w-md rounded-2xl border border-amber-200 bg-amber-50/60 p-4 text-xs text-amber-900 leading-relaxed">
+                  Đã kết thúc cửa sổ điều động khẩn cấp <strong>20 phút</strong> (Đợt #{activeTicket.dispatchRound || 1}) nhưng hiện chưa có Cố vấn tiếp nhận. Yêu cầu của bạn đã <strong>lui về hàng chờ</strong> và vẫn hiển thị công khai cho Cố vấn tiếp nhận ngay khi họ trực tuyến.
+                </div>
+
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                  {activeTicket.menteeId === user?.id && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={actionId === activeTicket.id}
+                        onClick={() => handleRedispatchSos(activeTicket.id)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-blossom-500 px-4 py-2.5 text-xs font-extrabold text-white shadow-md hover:bg-blossom-600 disabled:opacity-50 transition"
+                      >
+                        {actionId === activeTicket.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        Điều động khẩn cấp lại (20 phút)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleResolveSos(activeTicket.id)}
+                        className="rounded-xl border border-slate-200 bg-surface px-3.5 py-2.5 text-xs font-semibold text-slate-600 hover:border-rose-300 hover:text-rose-600 transition"
+                      >
+                        Hủy yêu cầu
+                      </button>
+                    </>
+                  )}
+                  {user?.isMentor && activeTicket.menteeId !== user.id && (
+                    <button
+                      type="button"
+                      disabled={claimingId === activeTicket.id}
+                      onClick={() => handleClaimSos(activeTicket.id)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A5C36] px-5 py-2.5 text-xs font-extrabold text-white hover:bg-[#063B22] disabled:opacity-50 transition"
+                    >
+                      <Zap className="h-4 w-4 text-blossom-300" />
+                      Tiếp nhận phiên từ hàng chờ
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               <>
-                {/* Room Header + 15:00 Live Countdown */}
+                {/* Room Header + 20:00 Live Countdown */}
                 <div className="border-b border-slate-100 bg-surface/80 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2">
@@ -503,7 +662,7 @@ export const SosPage: React.FC = () => {
                       <h3 className="text-sm font-extrabold text-slate-900">{activeTicket.title}</h3>
                     </div>
                     <p className="mt-1 text-xs text-slate-500">
-                      Mentor <strong>{activeTicket.mentorName}</strong> ↔ Mentee <strong>{activeTicket.menteeName}</strong>
+                      Cố vấn <strong>{activeTicket.mentorName}</strong> ↔ Học viên <strong>{activeTicket.menteeName}</strong>
                     </p>
                   </div>
 
@@ -512,13 +671,13 @@ export const SosPage: React.FC = () => {
                       <>
                         <div
                           className={`inline-flex items-center gap-1.5 rounded-2xl px-3.5 py-2 font-mono text-sm font-extrabold shadow-sm ${
-                            countdown.secondsLeft <= 180
+                            sessionCountdown.secondsLeft <= 240
                               ? 'bg-rose-600 text-white animate-pulse'
                               : 'bg-pine-600 text-white'
                           }`}
                         >
                           <Clock className="h-4 w-4" />
-                          {countdown.text}
+                          {sessionCountdown.text}
                         </div>
                         <button
                           onClick={() => handleResolveSos(activeTicket.id)}
@@ -530,20 +689,20 @@ export const SosPage: React.FC = () => {
                       </>
                     ) : (
                       <span className="rounded-2xl bg-emerald-100 px-3.5 py-2 text-xs font-bold text-emerald-800">
-                        {activeTicket.status === 'RESOLVED' ? '✓ Phiên SOS đã hoàn thành' : '⏱ Hết thời gian 15 phút'}
+                        {activeTicket.status === 'RESOLVED' ? '✓ Phiên SOS đã hoàn thành' : '⏱ Hết thời gian 20 phút'}
                       </span>
                     )}
                   </div>
                 </div>
 
-                {/* Progress bar of remaining 15m */}
+                {/* Progress bar of remaining 20m */}
                 {activeTicket.status === 'CLAIMED' && (
                   <div className="h-1.5 w-full bg-slate-100">
                     <div
                       className={`h-full transition-all duration-1000 ${
-                        countdown.secondsLeft <= 180 ? 'bg-blossom-500' : 'bg-pine-500'
+                        sessionCountdown.secondsLeft <= 240 ? 'bg-blossom-500' : 'bg-pine-500'
                       }`}
-                      style={{ width: `${Math.min(100, (countdown.secondsLeft / 900) * 100)}%` }}
+                      style={{ width: `${Math.min(100, (sessionCountdown.secondsLeft / SOS_TOTAL_SECONDS) * 100)}%` }}
                     />
                   </div>
                 )}
@@ -551,7 +710,7 @@ export const SosPage: React.FC = () => {
                 {/* Messages */}
                 <div className="flex-1 overflow-y-auto p-5 space-y-3 bg-surface/40 max-h-[430px]">
                   <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900">
-                    <strong>Mô tả lỗi từ Mentee:</strong> {activeTicket.description}
+                    <strong>Mô tả vấn đề từ Học viên:</strong> {activeTicket.description}
                   </div>
 
                   {messages.map((m) => {
@@ -568,7 +727,7 @@ export const SosPage: React.FC = () => {
                     return (
                       <div key={m.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
                         <span className="mb-1 text-[10px] font-semibold text-slate-400">
-                          {m.senderName} · {m.senderRole === 'MENTOR' ? 'Mentor' : 'Mentee'}
+                          {m.senderName} · {m.senderRole === 'MENTOR' ? 'Cố vấn' : 'Học viên'}
                         </span>
                         <div
                           className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
@@ -608,7 +767,7 @@ export const SosPage: React.FC = () => {
                 </div>
 
                 {/* Chat Input */}
-                {canChatInActive && activeTicket.status === 'CLAIMED' && countdown.secondsLeft > 0 ? (
+                {canChatInActive && activeTicket.status === 'CLAIMED' && sessionCountdown.secondsLeft > 0 ? (
                   <form onSubmit={handleSendChat} className="border-t border-slate-200 bg-white p-3.5 space-y-2">
                     {chatFile && (
                       <div className="flex items-center justify-between rounded-xl bg-pine-50 px-3 py-1.5 text-xs text-pine-800">
@@ -623,6 +782,7 @@ export const SosPage: React.FC = () => {
                         <Paperclip className="h-4 w-4" />
                         <input
                           type="file"
+                          accept=".pdf,image/*"
                           className="hidden"
                           onChange={(e) => setChatFile(e.target.files?.[0] || null)}
                         />

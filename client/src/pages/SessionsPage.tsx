@@ -42,11 +42,14 @@ export const SessionsPage: React.FC = () => {
 
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
+  const [syncError, setSyncError] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
-  // Mentor Google Calendar weekly busy schedule state
+  // Synchronized Google Calendar state (Mentor unified grid + Mentee booked agenda)
+  const [calendarRoleTab, setCalendarRoleTab] = useState<'mentor' | 'mentee'>(user?.isMentor ? 'mentor' : 'mentee');
   const [weekOffset, setWeekOffset] = useState(0);
   const [weeklySchedule, setWeeklySchedule] = useState<WeeklySchedule | null>(null);
+  const [menteeSchedule, setMenteeSchedule] = useState<WeeklySchedule | null>(null);
   const [loadingSchedule, setLoadingSchedule] = useState(false);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [calendarCollapsed, setCalendarCollapsed] = useState(false);
@@ -65,38 +68,38 @@ export const SessionsPage: React.FC = () => {
   const [comment, setComment] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
 
-  const loadSchedule = useCallback(
+  const loadSync = useCallback(
     async (offset = weekOffset) => {
-      if (!user?.isMentor) return;
       setLoadingSchedule(true);
+      setSyncError('');
       try {
-        const res = await apiRequest<{ schedule: WeeklySchedule }>(
-          `/api/bookings/weekly-schedule?weekOffset=${offset}`
-        );
-        setWeeklySchedule(res.schedule);
-      } catch {
-        // ignore
+        const res = await apiRequest<{
+          bookings: Booking[];
+          menteeSchedule: WeeklySchedule;
+          weeklySchedule: WeeklySchedule | null;
+        }>(`/api/bookings/sync?weekOffset=${offset}`);
+
+        const nextBookings = res.bookings || [];
+        setBookings(nextBookings);
+        setMenteeSchedule(res.menteeSchedule || null);
+        if (res.weeklySchedule) {
+          setWeeklySchedule(res.weeklySchedule);
+        }
+        setActiveBookingId((prev) => {
+          if (prev && nextBookings.some((b) => b.id === prev)) return prev;
+          const firstReady =
+            nextBookings.find((b) => b.status === 'CONFIRMED' || b.status === 'PENDING') || nextBookings[0];
+          return firstReady ? firstReady.id : '';
+        });
+      } catch (err) {
+        setSyncError((err as Error).message || 'Không đồng bộ được lịch hẹn từ máy chủ.');
       } finally {
+        setLoading(false);
         setLoadingSchedule(false);
       }
     },
-    [user?.isMentor, weekOffset]
+    [weekOffset]
   );
-
-  const loadData = useCallback(async () => {
-    try {
-      const bRes = await apiRequest<{ bookings: Booking[] }>('/api/bookings');
-      setBookings(bRes.bookings || []);
-      if (!activeBookingId && bRes.bookings?.length) {
-        const firstChatReady = bRes.bookings.find((b) => b.status === 'CONFIRMED' || b.status === 'COMPLETED');
-        if (firstChatReady) setActiveBookingId(firstChatReady.id);
-      }
-    } catch {
-      // ignore
-    } finally {
-      setLoading(false);
-    }
-  }, [activeBookingId]);
 
   const loadChat = useCallback(async (bookingId: string) => {
     if (!bookingId) return;
@@ -109,14 +112,12 @@ export const SessionsPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    setCalendarRoleTab(user?.isMentor ? 'mentor' : 'mentee');
+  }, [user?.isMentor]);
 
   useEffect(() => {
-    if (user?.isMentor) {
-      loadSchedule(weekOffset);
-    }
-  }, [user?.isMentor, weekOffset, loadSchedule]);
+    loadSync(weekOffset);
+  }, [weekOffset, loadSync]);
 
   const activeBookingObj = bookings.find((x) => x.id === activeBookingId);
   const activeBookingStatus = activeBookingObj?.status;
@@ -139,7 +140,7 @@ export const SessionsPage: React.FC = () => {
         setBookings((prev) =>
           [b, ...prev.filter((x) => x.id !== b.id)].sort((a, b2) => b2.createdAt.localeCompare(a.createdAt))
         );
-        if (user?.isMentor) loadSchedule(weekOffset);
+        loadSync(weekOffset);
       } else if (ev.eventType === 'BOOKING_COMPLETED') {
         const payload = ev.data as { booking: Booking; roadmap: Roadmap };
         if (payload?.booking) {
@@ -148,6 +149,9 @@ export const SessionsPage: React.FC = () => {
             setReviewBooking(payload.booking);
           }
         }
+        loadSync(weekOffset);
+      } else if (ev.eventType === 'MENTOR_SCHEDULE_UPDATED') {
+        loadSync(weekOffset);
       } else if (ev.eventType === 'CHAT_MESSAGE') {
         const msg = ev.data as ChatMessage;
         if (msg.roomType === 'BOOKING' && msg.roomId === activeBookingId) {
@@ -155,7 +159,7 @@ export const SessionsPage: React.FC = () => {
         }
       }
     });
-  }, [subscribeRealtime, activeBookingId, user?.id]);
+  }, [subscribeRealtime, activeBookingId, user?.id, weekOffset, loadSync]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -201,16 +205,17 @@ export const SessionsPage: React.FC = () => {
       if (status === 'CONFIRMED') {
         setActiveBookingId(bookingId);
         await loadChat(bookingId);
-        pushToast('✅ Đã xác nhận lịch 1–1!', 'Phòng Chat Realtime đã mở khóa.');
+        loadSync(weekOffset);
+        pushToast('✅ Đã xác nhận lịch 1–1', 'Phòng trao đổi realtime và lịch tuần hai bên đã được đồng bộ.');
       } else if (status === 'REJECTED') {
-        pushToast('Đã từ chối lịch hẹn', 'Khung giờ đã được trả lại trạng thái trống.');
-        loadData();
-        if (user?.isMentor) loadSchedule(weekOffset);
+        pushToast('Đã từ chối lịch hẹn', 'Khung giờ đã tự động mở trống trở lại cho Học viên.');
+        loadSync(weekOffset);
       } else if (status === 'COMPLETED') {
         await loadChat(bookingId);
+        loadSync(weekOffset);
         pushToast(
-          '🎉 Hoàn thành buổi học & Tạo Auto-Roadmap thành công!',
-          `AI đã trích xuất ${res.roadmap?.items?.length || 4} nhiệm vụ có hạn chót, cập nhật Cây tri thức và hẹn nhắc qua SynapseQueue!`,
+          '🎉 Hoàn thành buổi cố vấn & Tạo Auto-Roadmap thành công',
+          `AI đã trích xuất ${res.roadmap?.items?.length || 4} hạng mục có hạn hoàn thành, cập nhật Cây tri thức và hẹn nhắc qua SynapseQueue.`,
           'blossom'
         );
       }
@@ -266,15 +271,20 @@ export const SessionsPage: React.FC = () => {
     }
   };
 
+  const roleScopedBookings =
+    user?.isMentor && calendarRoleTab === 'mentee'
+      ? bookings.filter((b) => b.menteeId === user.id)
+      : bookings;
+
   const counts = {
-    ALL: bookings.length,
-    PENDING: bookings.filter((b) => b.status === 'PENDING').length,
-    CONFIRMED: bookings.filter((b) => b.status === 'CONFIRMED').length,
-    COMPLETED: bookings.filter((b) => b.status === 'COMPLETED').length,
-    REJECTED: bookings.filter((b) => b.status === 'REJECTED').length,
+    ALL: roleScopedBookings.length,
+    PENDING: roleScopedBookings.filter((b) => b.status === 'PENDING').length,
+    CONFIRMED: roleScopedBookings.filter((b) => b.status === 'CONFIRMED').length,
+    COMPLETED: roleScopedBookings.filter((b) => b.status === 'COMPLETED').length,
+    REJECTED: roleScopedBookings.filter((b) => b.status === 'REJECTED').length,
   };
 
-  const filteredBookings = bookings.filter((b) => statusFilter === 'ALL' || b.status === statusFilter);
+  const filteredBookings = roleScopedBookings.filter((b) => statusFilter === 'ALL' || b.status === statusFilter);
   const activeBooking = bookings.find((b) => b.id === activeBookingId) || null;
   const chatUnlocked = activeBooking && (activeBooking.status === 'CONFIRMED' || activeBooking.status === 'COMPLETED');
 
@@ -301,19 +311,45 @@ export const SessionsPage: React.FC = () => {
         </Link>
       </div>
 
-      {/* Mentor Google Calendar Weekly Busy-Block Manager */}
-      {user?.isMentor && (
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-extrabold text-[#08211b] flex items-center gap-2">
-                <Calendar className="h-4.5 w-4.5 text-[#0A5C36]" />
-                Quản lý Lịch bận trong tuần (Google Calendar)
-              </h2>
-              <p className="text-xs text-[#4e6b63]">
-                Đánh dấu các khung giờ bạn bận — hệ thống tự động hiển thị phần thời gian còn trống cho Mentee đặt hẹn.
-              </p>
-            </div>
+      {/* Synchronized Weekly Google Calendar for both Mentor & Mentee */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-extrabold text-[#08211b] flex items-center gap-2">
+              <Calendar className="h-4.5 w-4.5 text-[#0A5C36]" />
+              {user?.isMentor && calendarRoleTab === 'mentor'
+                ? 'Lịch cố vấn & Khung giờ bận trong tuần (Đồng bộ thời gian thực)'
+                : 'Lịch hẹn trong tuần của bạn (Đồng bộ với Cố vấn)'}
+            </h2>
+            <p className="text-xs text-[#4e6b63]">
+              {user?.isMentor && calendarRoleTab === 'mentor'
+                ? 'Đánh dấu khung giờ bận — hệ thống đồng bộ tức thì lịch trống và các lịch hẹn 1–1 tới Học viên.'
+                : 'Mọi lịch hẹn bạn đã đặt và trạng thái xác nhận từ Cố vấn được hiển thị đồng bộ theo tuần.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {user?.isMentor && (
+              <div className="inline-flex rounded-xl border border-[#d2e4de] bg-white p-0.5 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setCalendarRoleTab('mentor')}
+                  className={`rounded-lg px-3 py-1 transition ${
+                    calendarRoleTab === 'mentor' ? 'bg-[#0A5C36] text-white shadow-sm' : 'text-[#4e6b63]'
+                  }`}
+                >
+                  Lịch Cố vấn & Tổng hợp
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCalendarRoleTab('mentee')}
+                  className={`rounded-lg px-3 py-1 transition ${
+                    calendarRoleTab === 'mentee' ? 'bg-[#0A5C36] text-white shadow-sm' : 'text-[#4e6b63]'
+                  }`}
+                >
+                  Chỉ lịch tôi đặt (Mentee)
+                </button>
+              </div>
+            )}
             <button
               type="button"
               onClick={() => setCalendarCollapsed((v) => !v)}
@@ -330,20 +366,44 @@ export const SessionsPage: React.FC = () => {
               )}
             </button>
           </div>
+        </div>
 
-          {!calendarCollapsed && (
+        {syncError && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+            <span>⚠️ {syncError}</span>
+            <button
+              type="button"
+              onClick={() => loadSync(weekOffset)}
+              className="rounded-xl bg-[#0A5C36] px-3 py-1.5 font-bold text-white hover:bg-[#063B22]"
+            >
+              Đồng bộ lại ngay
+            </button>
+          </div>
+        )}
+
+        {!calendarCollapsed &&
+          (user?.isMentor && calendarRoleTab === 'mentor' ? (
             <WeeklyCalendarGrid
               mode="mentor-busy"
               schedule={weeklySchedule}
               loading={loadingSchedule && !weeklySchedule}
               saving={savingSchedule}
+              activeBookingId={activeBookingId}
               onChangeWeek={handleChangeWeek}
               onSaveBusy={handleSaveBusy}
               onSelectBookedSession={handleSelectBookedFromCalendar}
             />
-          )}
-        </section>
-      )}
+          ) : (
+            <WeeklyCalendarGrid
+              mode="mentee-agenda"
+              schedule={menteeSchedule}
+              loading={loadingSchedule && !menteeSchedule}
+              activeBookingId={activeBookingId}
+              onChangeWeek={handleChangeWeek}
+              onSelectBookedSession={handleSelectBookedFromCalendar}
+            />
+          ))}
+      </section>
 
       {/* Split Panel: Date-Block Bookings List + 1-1 Realtime Chat */}
       <div ref={bookingsSectionRef} className="grid gap-6 lg:grid-cols-12">

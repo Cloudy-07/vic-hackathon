@@ -3,22 +3,27 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowUpRight,
   Bot,
+  Calendar,
+  Clock,
   Filter,
   GraduationCap,
   Lightbulb,
   Loader2,
+  MapPin,
   MessageSquareText,
   RotateCcw,
   Search,
   Sparkles,
   Star,
+  Video,
   Zap,
 } from 'lucide-react';
 import { MentorCard } from '../components/MentorCard';
 import { TiltCard } from '../components/TiltCard';
+import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
 import { COVERS, getUserAvatar } from '../lib/media';
-import { MAJORS, MajorCode, MentorMatchRecommendation, PublicUser } from '../types';
+import { Booking, MAJORS, MajorCode, MentorMatchRecommendation, PublicUser } from '../types';
 
 const SAMPLE_PROMPTS = [
   { label: 'React & CV thực tập', query: 'Tôi là sinh viên K24 CNPM cần hướng dẫn chuyên sâu về React Hooks và chuẩn bị hồ sơ thực tập Frontend' },
@@ -31,7 +36,9 @@ type SortMode = 'rating' | 'sessions' | 'sos' | 'name';
 
 export const ExplorePage: React.FC = () => {
   const navigate = useNavigate();
+  const { user, subscribeRealtime } = useAuth();
   const [mentors, setMentors] = useState<PublicUser[]>([]);
+  const [upcomingBookings, setUpcomingBookings] = useState<Booking[]>([]);
   const [loadingMentors, setLoadingMentors] = useState(true);
   const [selectedMajor, setSelectedMajor] = useState<string>('');
   const [selectedSkill, setSelectedSkill] = useState<string>('');
@@ -69,6 +76,36 @@ export const ExplorePage: React.FC = () => {
     }, 250);
     return () => clearTimeout(timer);
   }, [selectedMajor, searchTerm]);
+
+  useEffect(() => {
+    if (!user || user.role === 'ADMIN') return;
+    let active = true;
+    const loadMyBookings = () => {
+      apiRequest<{ bookings: Booking[] }>('/api/bookings')
+        .then((res) => {
+          if (!active) return;
+          const activeList = (res.bookings || [])
+            .filter((b) => b.status === 'CONFIRMED' || b.status === 'PENDING')
+            .sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`));
+          setUpcomingBookings(activeList);
+        })
+        .catch(() => {});
+    };
+    loadMyBookings();
+    const unsub = subscribeRealtime((ev) => {
+      if (
+        ev.eventType === 'BOOKING_CREATED' ||
+        ev.eventType === 'BOOKING_UPDATED' ||
+        ev.eventType === 'BOOKING_COMPLETED'
+      ) {
+        loadMyBookings();
+      }
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [user, subscribeRealtime]);
 
   const availableSkills = useMemo(() => {
     const set = new Set<string>();
@@ -207,9 +244,83 @@ export const ExplorePage: React.FC = () => {
           className="mt-4 lg:mt-0 lg:absolute lg:right-6 lg:top-6 relative z-10 inline-flex items-center gap-1.5 rounded-2xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2 text-xs font-bold text-white backdrop-blur-md transition"
         >
           <Zap className="h-4 w-4 text-[#FF69B4]" />
-          <span>SOS 15 phút</span>
+          <span>SOS 20 phút</span>
         </Link>
       </section>
+
+      {/* Direct Synced Appointments Overview Bar (Mentor <-> Mentee realtime sync) */}
+      {upcomingBookings.length > 0 && (
+        <section className="rounded-3xl border border-[#a8cac0] bg-white p-4 sm:p-5 shadow-card space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm sm:text-base font-extrabold text-[#08211b] flex items-center gap-2">
+                <Calendar className="h-4.5 w-4.5 text-[#0A5C36]" />
+                Lịch hẹn 1–1 đã đồng bộ ({upcomingBookings.length})
+              </h2>
+              <p className="text-[11px] text-[#4e6b63]">
+                Hiển thị trực tiếp các buổi cố vấn đang chờ duyệt và đã xác nhận giữa Mentor và Mentee.
+              </p>
+            </div>
+            <Link
+              to="/sessions"
+              className="inline-flex items-center gap-1 rounded-xl bg-[#eaf4f1] border border-[#a8cac0] px-3 py-1.5 text-xs font-bold text-[#0A5C36] hover:bg-[#0A5C36] hover:text-white transition"
+            >
+              Mở lịch tuần & Phòng chat →
+            </Link>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+            {upcomingBookings.slice(0, 3).map((b) => {
+              const isMentorOfThis = b.mentorId === user?.id;
+              const isPending = b.status === 'PENDING';
+              return (
+                <Link
+                  key={b.id}
+                  to={`/sessions?booking=${b.id}`}
+                  className="flex flex-col justify-between gap-2 rounded-2xl border border-[#d2e4de] bg-[#f8fbfa] p-3.5 hover:border-[#0A5C36] hover:bg-white transition"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 font-mono text-[11px] font-extrabold text-[#0A5C36]">
+                        <Clock className="h-3.5 w-3.5" />
+                        {b.date.slice(8, 10)}/{b.date.slice(5, 7)} · {b.startTime}–{b.endTime}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                          isPending
+                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                            : 'bg-[#0A5C36] text-white border-[#0A5C36]'
+                        }`}
+                      >
+                        {isPending ? 'Chờ duyệt' : 'Đã xác nhận'}
+                      </span>
+                    </div>
+
+                    <p className="text-xs font-extrabold text-[#08211b] truncate">
+                      {isMentorOfThis
+                        ? `Mentee: ${b.menteeName} (${b.menteeStudentId})`
+                        : `Mentor: ${b.mentorName} (${b.mentorStudentId})`}
+                    </p>
+                    <p className="text-[11px] text-[#4e6b63] line-clamp-2">{b.goal}</p>
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-[#eaf4f1] pt-2 text-[10px] font-semibold text-[#708c84]">
+                    <span className="inline-flex items-center gap-1">
+                      {b.mode === 'ONLINE' ? (
+                        <Video className="h-3 w-3 text-sky-600" />
+                      ) : (
+                        <MapPin className="h-3 w-3 text-amber-600" />
+                      )}
+                      {b.mode === 'ONLINE' ? 'Online' : 'Tại trường'}
+                    </span>
+                    <span className="text-[#0A5C36] font-bold">Mở chi tiết →</span>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* AI Matching Top 3 Results */}
       {matchResults.length > 0 && (

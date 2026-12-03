@@ -140,7 +140,7 @@ export const AuthPage: React.FC<{ initialMode?: 'login' | 'register' }> = ({ ini
           <div className="relative z-10 mt-8 space-y-2.5">
             {[
               { icon: Bot, text: 'Giải đáp học thuật 24/7 qua AI Twin theo hồ sơ xác thực' },
-              { icon: Zap, text: 'Hỗ trợ kỹ thuật khẩn cấp qua phiên SOS 15 phút' },
+              { icon: Zap, text: 'Điều động hỗ trợ khẩn cấp 20 phút & tự chuyển hàng chờ nếu chưa có người nhận' },
               { icon: ListChecks, text: 'Tổng hợp lộ trình học tập tự động sau buổi cố vấn 1–1' },
             ].map((item) => {
               const Icon = item.icon;

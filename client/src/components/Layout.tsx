@@ -68,7 +68,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     : [
         { to: '/welcome', label: 'Trang chủ', icon: Home },
         { to: '/', label: 'Tìm Mentor', icon: Compass },
-        { to: '/sos', label: 'SOS 15p', icon: Zap, accent: true },
+        { to: '/sos', label: 'SOS 20p', icon: Zap, accent: true },
         { to: '/sessions', label: 'Lịch hẹn', icon: Calendar },
         { to: '/roadmaps', label: 'Lộ trình', icon: ListChecks },
         { to: '/graph', label: 'Cây tri thức', icon: Network },
@@ -159,7 +159,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                     : 'border-slate-200 bg-slate-50 text-slate-500'
                 }`}
-                title="Bật/tắt trạng thái trực tuyến tiếp nhận yêu cầu SOS 15 phút"
+                title="Bật/tắt trạng thái trực tuyến tiếp nhận yêu cầu SOS 20 phút"
               >
                 <Radio className={`h-3.5 w-3.5 ${user.isOnline ? 'text-emerald-600 animate-pulse' : ''}`} />
                 {user.isOnline ? 'SOS Online' : 'SOS Offline'}

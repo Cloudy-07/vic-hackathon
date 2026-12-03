@@ -3,15 +3,18 @@ import { describe, it } from 'node:test';
 import { MAJORS, parseStudentId } from '../src/config/constants';
 import {
   buildCanonicalSlotId,
+  buildMenteeWeeklyAgenda,
   buildMentorWeeklySchedule,
   getWeekDates,
   mergeMentorWeekBusySlots,
   parseCanonicalSlotId,
   WEEKLY_TIME_BLOCKS,
 } from '../src/services/schedule.service';
-import { BookingDoc, toPublicUser, UserDoc } from '../src/types/models';
+import { computeEffectiveSosStatus, SOS_WINDOW_MS } from '../src/routes/sos.routes';
+import { BookingDoc, SosTicketDoc, toPublicUser, UserDoc } from '../src/types/models';
 import { hashPassword, signSessionToken, verifyPassword, verifySessionToken } from '../src/utils/crypto';
 import { chunkText, extractTextFromUpload } from '../src/utils/documents';
+import { buildUnimentorPdfBuffer } from '../src/utils/pdf';
 
 describe('1. Chuẩn hóa Mã sinh viên (K15–K26 & 7 ngành)', () => {
   it('nhận diện chính xác cả 7 mã ngành hợp lệ', () => {
@@ -227,5 +230,66 @@ describe('4. Lịch tuần kiểu Google Calendar (7 ngày × 9 khung giờ)', (
       false,
       'Khung giờ BUSY không được hiển thị cho Mentee'
     );
+
+    // Kiểm tra đồng bộ lịch tuần phía Mentee (kèm mục tiêu & vai trò hiển thị trực tiếp)
+    const menteeAgenda = buildMenteeWeeklyAgenda([activeBooking], 1, fixedNow);
+    const syncedCell = menteeAgenda.cells.find((c) => c.key === `${bookedDate}|20:00`);
+    assert.equal(syncedCell?.state, 'BOOKED');
+    assert.equal(syncedCell?.bookingId, activeBooking.id);
+    assert.equal(syncedCell?.mentorName, sampleMentor.fullName);
+    assert.equal(syncedCell?.bookingGoal, activeBooking.goal);
+    assert.equal(syncedCell?.isOwnBooking, true);
+
+    // Kiểm tra lịch Mentor cũng hiển thị mục tiêu khi chính Mentor hoặc chính Mentee xem
+    const viewerSched = buildMentorWeeklySchedule(mentorWithBusy, [activeBooking], 1, fixedNow, {
+      viewerUserId: activeBooking.menteeId,
+    });
+    const ownCell = viewerSched.cells.find((c) => c.key === `${bookedDate}|20:00`);
+    assert.equal(ownCell?.isOwnBooking, true);
+    assert.equal(ownCell?.bookingGoal, activeBooking.goal);
+  });
+});
+
+describe('5. Luồng SOS 20 phút điều động & tự động lui về hàng chờ (WAITING)', () => {
+  it('tự động chuyển yêu cầu OPEN sang WAITING khi hết 20 phút không có Cố vấn tiếp nhận', () => {
+    const startMs = Date.parse('2026-12-03T08:00:00.000Z');
+    const ticket: SosTicketDoc = {
+      id: 'sos_unit_1',
+      menteeId: 'usr_m1',
+      menteeName: 'Học viên A',
+      menteeStudentId: '24IT108',
+      menteeMajor: 'IT',
+      tag: 'React',
+      title: 'Hỗ trợ React Hooks',
+      description: 'Cần giải đáp vòng lặp useEffect',
+      status: 'OPEN',
+      dispatchWindowMinutes: 20,
+      dispatchExpiresAt: new Date(startMs + SOS_WINDOW_MS).toISOString(),
+      dispatchRound: 1,
+      createdAt: new Date(startMs).toISOString(),
+      updatedAt: new Date(startMs).toISOString(),
+    };
+
+    const duringWindow = computeEffectiveSosStatus(ticket, startMs + 10 * 60 * 1000);
+    assert.equal(duringWindow.status, 'OPEN');
+
+    const after20Min = computeEffectiveSosStatus(ticket, startMs + 20 * 60 * 1000 + 1000);
+    assert.equal(after20Min.status, 'WAITING');
+    assert.ok(after20Min.returnedToQueueAt);
+  });
+});
+
+describe('6. Xuất tài liệu chuẩn định dạng PDF Tiếng Việt', () => {
+  it('tạo tệp PDF hợp lệ có chữ ký %PDF-1. và dung lượng khác 0', async () => {
+    const pdfBuf = await buildUnimentorPdfBuffer({
+      title: 'Tài liệu kiểm thử chuẩn PDF Unimentor',
+      subtitle: 'Kiểm tra định dạng tiếng Việt có dấu',
+      author: 'Unimentor Test Runner',
+      category: 'Kiểm thử',
+      tags: ['PDF', 'SynapseOne'],
+      body: '# Mục 1\n- Kiểm tra dấu tiếng Việt: Đột phá học thuật.\n- Kiểm tra cấu trúc tài liệu PDF.',
+    });
+    assert.ok(pdfBuf.length > 1500, 'Tệp PDF tạo ra phải có kích thước hợp lệ');
+    assert.equal(pdfBuf.subarray(0, 5).toString('ascii'), '%PDF-');
   });
 });

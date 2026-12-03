@@ -89,7 +89,7 @@ export const BecomeMentorPage: React.FC = () => {
         </div>
         <h1 className="text-xl font-extrabold text-slate-900">Bạn đã là Mentor chính thức trên Unimentor!</h1>
         <p className="mt-2 text-xs text-slate-600 leading-relaxed">
-          Tài khoản của bạn đã được kích hoạt đầy đủ quyền Cố vấn (Trợ lý AI Twin 24/7, tiếp nhận phiên hỗ trợ SOS 15 phút, quản lý lịch cố vấn 1–1) và vẫn giữ trọn vẹn quyền Mentee.
+          Tài khoản của bạn đã được kích hoạt đầy đủ quyền Cố vấn (Trợ lý AI Twin 24/7, tiếp nhận phiên hỗ trợ SOS 20 phút, quản lý lịch cố vấn 1–1) và vẫn giữ trọn vẹn quyền Mentee.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Link
@@ -118,7 +118,7 @@ export const BecomeMentorPage: React.FC = () => {
         </div>
         <h1 className="mt-2.5 text-2xl font-extrabold">Chia sẻ kinh nghiệm & Kích hoạt AI Twin riêng</h1>
         <p className="mt-1 text-xs sm:text-sm text-pine-100">
-          Cập nhật kỹ năng và tài liệu học tập (.md, .txt, .pdf) để Admin thẩm định và mở khóa hồ sơ Mentor.
+          Cập nhật kỹ năng và tải lên hồ sơ CV / tài liệu học tập chuẩn định dạng <strong>PDF (.pdf)</strong> để Quản trị viên thẩm định và kích hoạt hồ sơ Cố vấn.
         </p>
       </div>
 
@@ -231,7 +231,7 @@ export const BecomeMentorPage: React.FC = () => {
             <span>Nguồn tri thức huấn luyện Mentor AI Twin 24/7 (RAG)</span>
           </div>
           <p className="text-[11px] text-[#4e6b63]">
-            Nhập ghi chú học tập, mẹo gỡ lỗi, câu hỏi FAQ sinh viên hay hỏi bạn, và/hoặc tải lên tệp CV/tài liệu (.md, .txt, .pdf). Tệp được lưu trên <strong>SynapseOCS</strong> và nhúng vector vào <strong>SynapseBase</strong>.
+            Nhập ghi chú học tập, mẹo xử lý sự cố, câu hỏi thường gặp và/hoặc tải lên tệp CV / tài liệu học tập chuẩn <strong>PDF (.pdf)</strong>. Tệp được lưu trên <strong>SynapseOCS</strong> và nhúng vector vào <strong>SynapseBase</strong>.
           </p>
 
           <textarea
@@ -247,19 +247,27 @@ export const BecomeMentorPage: React.FC = () => {
               <UploadCloud className="h-5 w-5 text-[#0A5C36]" />
               <div className="text-xs">
                 <p className="font-bold text-[#08211b]">
-                  {file ? `Đã chọn: ${file.name}` : 'Tải lên CV hoặc Ghi chú học tập (.md, .txt, .pdf)'}
+                  {file ? `Đã chọn (PDF): ${file.name}` : 'Tải lên CV hoặc Tài liệu học tập (Chuẩn định dạng .pdf)'}
                 </p>
-                <p className="text-[11px] text-[#708c84]">Tối đa 8 MB · Lưu trực tiếp trên SynapseOCS</p>
+                <p className="text-[11px] text-[#708c84]">Chỉ chấp nhận tệp PDF (.pdf) · Tối đa 8 MB · Lưu trực tiếp trên SynapseOCS</p>
               </div>
             </div>
             <span className="rounded-xl bg-[#eaf4f1] px-3 py-1.5 text-xs font-bold text-[#0A5C36] inline-flex items-center gap-1">
-              <FileUp className="h-3.5 w-3.5" /> Chọn tệp
+              <FileUp className="h-3.5 w-3.5" /> Chọn PDF
             </span>
             <input
               type="file"
-              accept=".txt,.md,.pdf,.json,.csv"
+              accept=".pdf,application/pdf"
               className="hidden"
-              onChange={(e) => setFile(e.target.files?.[0] || null)}
+              onChange={(e) => {
+                const picked = e.target.files?.[0] || null;
+                if (picked && !picked.name.toLowerCase().endsWith('.pdf') && picked.type !== 'application/pdf') {
+                  pushToast('Định dạng chưa đúng chuẩn PDF', 'Vui lòng chọn tệp tài liệu có đuôi .pdf.', 'error');
+                  e.target.value = '';
+                  return;
+                }
+                setFile(picked);
+              }}
             />
           </label>
         </div>

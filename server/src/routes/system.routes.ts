@@ -4,7 +4,7 @@ import { AuthedRequest, authenticateToken, requireAuth, requireSynapseReady } fr
 import { bootstrapSynapseInfrastructure } from '../synapse/bootstrap';
 import { ensureSynapseAuth, getSynapseAuthStatus, getSynapseClient } from '../synapse/client';
 import { getRealtimeStats, registerSseClient, startSynapseStreamTailer } from '../synapse/realtime';
-import { startRoadmapReminderWorker } from '../synapse/workers';
+import { startRoadmapReminderWorker, startSosDispatchMonitor } from '../synapse/workers';
 import { AppNotificationDoc } from '../types/models';
 import { newId } from '../utils/crypto';
 import { listAllDocs, saveDoc } from '../utils/documents';
@@ -41,6 +41,7 @@ router.post('/bootstrap', async (_req, res) => {
   if (summary.ready) {
     startSynapseStreamTailer();
     startRoadmapReminderWorker();
+    startSosDispatchMonitor();
   }
   res.status(summary.ready ? 200 : 503).json(summary);
 });

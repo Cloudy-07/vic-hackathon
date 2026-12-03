@@ -6,6 +6,7 @@ import { ensureSynapseAuth, getBase, getSynapseClient } from '../src/synapse/cli
 import { ChatMessageDoc, KnowledgeChunkDoc, UserDoc } from '../src/types/models';
 import { newId } from '../src/utils/crypto';
 import { getDocOrNull, listAllDocs, removeDoc, saveDoc } from '../src/utils/documents';
+import { buildUnimentorPdfBuffer } from '../src/utils/pdf';
 
 const API_BASE = (process.env.TEST_API_URL || 'http://localhost:4200').replace(/\/$/, '');
 
@@ -234,20 +235,42 @@ describe(`Kiểm định End-to-End API Unimentor (${API_BASE})`, () => {
     assert.equal(typeof twinRes.data.needsHumanMentor, 'boolean');
   });
 
-  it('5. Luồng C — SOS 15 phút: 2 Cố vấn tiếp nhận đồng thời -> chỉ đúng 1 người thắng (Faststore Lock)', async () => {
-    const createRes = await api<{ ticket: { id: string; status: string } }>('/api/sos', {
+  it('5. Luồng C — SOS 20 phút: Điều động khẩn cấp → Lui về hàng chờ → Điều động lại → Đua tiếp nhận (200 vs 409)', async () => {
+    const createRes = await api<{
+      ticket: { id: string; status: string; dispatchWindowMinutes?: number; dispatchRound?: number };
+    }>('/api/sos', {
       method: 'POST',
       token: menteeSession.token,
       body: {
         tag: 'React',
-        title: '[E2E Test] Kiểm định điều phối SOS chống trùng lặp',
-        description: 'Kiểm thử khóa phân tán Synapse Faststore khi 2 Cố vấn cùng tiếp nhận một yêu cầu SOS.',
+        title: '[E2E Test] Kiểm định điều động SOS 20 phút & hàng chờ',
+        description: 'Kiểm thử điều động khẩn cấp 20 phút, chuyển về hàng chờ WAITING, điều động lại và khóa phân tán.',
       },
     });
     assert.equal(createRes.status, 201);
     const ticketId = createRes.data.ticket.id;
     createdTempSosIds.push(ticketId);
     assert.equal(createRes.data.ticket.status, 'OPEN');
+    assert.equal(createRes.data.ticket.dispatchWindowMinutes, 20);
+    assert.equal(createRes.data.ticket.dispatchRound, 1);
+
+    // Chuyển sang hàng chờ WAITING (mô phỏng hết 20p chưa ai nhận -> lui về tiếp tục đợi)
+    const waitRes = await api<{ ticket: { status: string; returnedToQueueAt?: string } }>(
+      `/api/sos/${ticketId}/wait`,
+      { method: 'POST', token: menteeSession.token }
+    );
+    assert.equal(waitRes.status, 200);
+    assert.equal(waitRes.data.ticket.status, 'WAITING');
+    assert.ok(waitRes.data.ticket.returnedToQueueAt);
+
+    // Điều động khẩn cấp lại Đợt #2 (20 phút mới)
+    const redispRes = await api<{ ticket: { status: string; dispatchRound?: number } }>(
+      `/api/sos/${ticketId}/redispatch`,
+      { method: 'POST', token: menteeSession.token }
+    );
+    assert.equal(redispRes.status, 200);
+    assert.equal(redispRes.data.ticket.status, 'OPEN');
+    assert.equal(redispRes.data.ticket.dispatchRound, 2);
 
     const [claim1, claim2] = await Promise.all([
       api<{ ticket?: { mentorId: string; status: string }; error?: string }>(`/api/sos/${ticketId}/claim`, {
@@ -276,7 +299,7 @@ describe(`Kiểm định End-to-End API Unimentor (${API_BASE})`, () => {
     assert.equal(resolveRes.data.ticket.status, 'RESOLVED');
   });
 
-  it('6. Luồng D1 — Lịch tuần kiểu Google Calendar cho Mentor & khung giờ trống cho Mentee', async () => {
+  it('6. Luồng D1 — Đồng bộ lịch tuần kiểu Google Calendar giữa Mentor và Mentee', async () => {
     const mentorSched = await api<{ schedule: { cells: unknown[]; availableSlots: unknown[] } }>(
       '/api/bookings/weekly-schedule?weekOffset=1',
       { token: mentor1Session.token }
@@ -290,6 +313,22 @@ describe(`Kiểm định End-to-End API Unimentor (${API_BASE})`, () => {
     assert.equal(publicSched.status, 200);
     assert.equal(publicSched.data.schedule.cells.length, 63);
     assert.ok(publicSched.data.schedule.availableSlots.length > 0);
+
+    const menteeSched = await api<{ schedule: { cells: unknown[] } }>(
+      '/api/bookings/mentee-schedule?weekOffset=1',
+      { token: menteeSession.token }
+    );
+    assert.equal(menteeSched.status, 200);
+    assert.equal(menteeSched.data.schedule.cells.length, 63);
+
+    const syncRes = await api<{
+      bookings: unknown[];
+      menteeSchedule: { cells: unknown[] };
+      weeklySchedule: { cells: unknown[] } | null;
+    }>('/api/bookings/sync?weekOffset=0', { token: mentor1Session.token });
+    assert.equal(syncRes.status, 200);
+    assert.equal(syncRes.data.menteeSchedule.cells.length, 63);
+    assert.equal(syncRes.data.weeklySchedule?.cells.length, 63);
   });
 
   it('7. Luồng D2 — Đặt lịch 1–1 → Xác nhận → Chat tệp OCS → Hoàn thành & Auto-Roadmap → Đánh giá 5★', async () => {
@@ -301,16 +340,33 @@ describe(`Kiểm định End-to-End API Unimentor (${API_BASE})`, () => {
     const chosenSlot = schedRes.data.schedule.availableSlots[0];
     assert.ok(chosenSlot?.id, 'Cố vấn phải có khung giờ trống ở tuần +3');
 
-    // 2. Mentee gửi yêu cầu đặt lịch (PENDING)
-    const bookRes = await api<{ booking: { id: string; status: string } }>('/api/bookings', {
-      method: 'POST',
-      token: menteeSession.token,
-      body: { slotId: chosenSlot.id, goal: 'Trao đổi kiến trúc React State & tối ưu hóa truy vấn SQL' },
-    });
+    // 2. Mentee gửi yêu cầu đặt lịch (PENDING) -> kiểm tra đồng bộ lịch tuần cả Mentor & Mentee
+    const bookRes = await api<{ booking: { id: string; status: string; date: string; startTime: string } }>(
+      '/api/bookings',
+      {
+        method: 'POST',
+        token: menteeSession.token,
+        body: { slotId: chosenSlot.id, goal: 'Trao đổi kiến trúc React State & tối ưu hóa truy vấn SQL' },
+      }
+    );
     assert.equal(bookRes.status, 201, `Đặt lịch thất bại: ${JSON.stringify(bookRes.data)}`);
     const bookingId = bookRes.data.booking.id;
     createdTempBookingIds.push(bookingId);
     assert.equal(bookRes.data.booking.status, 'PENDING');
+
+    const syncedKey = `${bookRes.data.booking.date}|${bookRes.data.booking.startTime}`;
+    const [mentorWeekSync, menteeWeekSync] = await Promise.all([
+      api<{ schedule: { cells: Array<{ key: string; state: string; bookingId?: string }> } }>(
+        '/api/bookings/weekly-schedule?weekOffset=3',
+        { token: mentor1Session.token }
+      ),
+      api<{ schedule: { cells: Array<{ key: string; state: string; bookingId?: string }> } }>(
+        '/api/bookings/mentee-schedule?weekOffset=3',
+        { token: menteeSession.token }
+      ),
+    ]);
+    assert.equal(mentorWeekSync.data.schedule.cells.find((c) => c.key === syncedKey)?.bookingId, bookingId);
+    assert.equal(menteeWeekSync.data.schedule.cells.find((c) => c.key === syncedKey)?.bookingId, bookingId);
 
     // 3. Mentor xác nhận lịch hẹn (CONFIRMED -> mở khóa phòng Chat 1-1)
     const confirmRes = await api<{ booking: { status: string } }>(`/api/bookings/${bookingId}/status`, {
@@ -321,11 +377,15 @@ describe(`Kiểm định End-to-End API Unimentor (${API_BASE})`, () => {
     assert.equal(confirmRes.status, 200);
     assert.equal(confirmRes.data.booking.status, 'CONFIRMED');
 
-    // 4. Mentee gửi tin nhắn kèm tệp đính kèm lên SynapseOCS và tải lại qua /api/files/*
-    const attachText = `Ghi chú câu hỏi buổi cố vấn 1-1 (${bookingId})`;
+    // 4. Mentee gửi tin nhắn kèm tệp PDF đính kèm lên SynapseOCS và tải lại kiểm tra đúng định dạng PDF
+    const attachPdf = await buildUnimentorPdfBuffer({
+      title: 'Câu hỏi buổi cố vấn 1-1',
+      author: 'Mentee E2E',
+      body: `Ghi chú câu hỏi buổi cố vấn 1-1 (${bookingId})\n- React Context\n- SQL Index`,
+    });
     const fd = new FormData();
-    fd.append('content', 'Em gửi kèm tệp câu hỏi về React Context và SQL Index.');
-    fd.append('attachment', new Blob([attachText], { type: 'text/plain' }), 'cau-hoi-e2e.txt');
+    fd.append('content', 'Em gửi kèm tệp PDF câu hỏi về React Context và SQL Index.');
+    fd.append('attachment', new Blob([new Uint8Array(attachPdf)], { type: 'application/pdf' }), 'cau-hoi-e2e.pdf');
 
     const msgRes = await api<{ message: { attachment?: { key: string; url: string } } }>(
       `/api/bookings/${bookingId}/messages`,
@@ -337,7 +397,9 @@ describe(`Kiểm định End-to-End API Unimentor (${API_BASE})`, () => {
 
     const downloadRes = await fetch(`${API_BASE}${msgRes.data.message.attachment!.url}`);
     assert.equal(downloadRes.status, 200);
-    assert.equal(await downloadRes.text(), attachText);
+    assert.equal(downloadRes.headers.get('content-type'), 'application/pdf');
+    const downloadedBuf = Buffer.from(await downloadRes.arrayBuffer());
+    assert.equal(downloadedBuf.subarray(0, 5).toString('ascii'), '%PDF-');
 
     // 5. Mentor đánh dấu COMPLETED -> kích hoạt Auto-Roadmap + SynapseQueue + Graph
     const completeRes = await api<{
@@ -391,13 +453,33 @@ describe(`Kiểm định End-to-End API Unimentor (${API_BASE})`, () => {
     createdTempUserIds.push(reg.data.user.id);
     activeTokensToLogout.push(reg.data.token);
 
-    const cvContent = 'Hồ sơ chuyên môn UI/UX Design, Figma Design System 60-30-10 và Responsive Web cho sinh viên K22.';
+    // Kiểm tra từ chối tệp không phải PDF
+    const badFd = new FormData();
+    badFd.append('headline', 'Cố vấn Thiết kế UI/UX & Figma');
+    badFd.append('skills', 'UI/UX / Figma');
+    badFd.append('experience', '2 năm thiết kế giao diện.');
+    badFd.append('knowledgeNotes', 'Ghi chú học tập tối thiểu 20 ký tự cho kiểm thử.');
+    badFd.append('knowledgeFile', new Blob(['not a pdf'], { type: 'text/markdown' }), 'cv-wrong.md');
+    const badApply = await api<{ error: string }>('/api/mentors/apply', {
+      method: 'POST',
+      token: reg.data.token,
+      formData: badFd,
+    });
+    assert.equal(badApply.status, 400);
+    assert.equal(badApply.data.error, 'INVALID_FILE_FORMAT');
+
+    // Gửi đúng tệp PDF chuẩn
+    const cvPdf = await buildUnimentorPdfBuffer({
+      title: 'CV Ứng tuyển Cố vấn — Lê Ứng Viên E2E',
+      author: 'Lê Ứng Viên E2E',
+      body: 'Hồ sơ chuyên môn UI/UX Design, Figma Design System 60-30-10 và Responsive Web cho sinh viên K22.',
+    });
     const fd = new FormData();
     fd.append('headline', 'Cố vấn Thiết kế UI/UX & Figma');
     fd.append('skills', 'UI/UX / Figma, Design System, CSS');
     fd.append('experience', '2 năm thiết kế giao diện sản phẩm học thuật và hướng dẫn sinh viên khóa dưới.');
     fd.append('knowledgeNotes', 'Hướng dẫn xây dựng Design Token, Auto-Layout trong Figma và kiểm thử độ tương phản WCAG.');
-    fd.append('knowledgeFile', new Blob([cvContent], { type: 'text/markdown' }), 'cv-applicant-e2e.md');
+    fd.append('knowledgeFile', new Blob([new Uint8Array(cvPdf)], { type: 'application/pdf' }), 'cv-applicant-e2e.pdf');
 
     const applyRes = await api<{ application: { id: string; status: string; cvFiles: Array<{ key: string }> } }>(
       '/api/mentors/apply',

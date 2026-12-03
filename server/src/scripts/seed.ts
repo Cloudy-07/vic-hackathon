@@ -15,6 +15,7 @@ import {
 } from '../types/models';
 import { hashPassword, pickAvatarColor } from '../utils/crypto';
 import { saveDoc } from '../utils/documents';
+import { buildUnimentorPdfBuffer } from '../utils/pdf';
 
 function futureDate(offsetDays: number): string {
   const d = new Date(Date.now() + offsetDays * 24 * 60 * 60 * 1000);
@@ -63,7 +64,7 @@ const SEED_MENTORS: SeedMentorInput[] = [
     sosResolved: 12,
     ratingAvg: 5.0,
     ratingCount: 14,
-    cvFileName: 'CV_Notes_NguyenMinhAnh_Backend_DSA.md',
+    cvFileName: 'CV_NguyenMinhAnh_Backend_DSA.pdf',
     knowledgeText: `# Sổ tay CTDL&GT & Phỏng vấn thực tập — Nguyễn Minh Anh (22IT105)
 
 ## 1. Lộ trình ôn tập Cấu trúc dữ liệu & Giải thuật (DSA) tinh gọn
@@ -89,7 +90,7 @@ const SEED_MENTORS: SeedMentorInput[] = [
     sosResolved: 9,
     ratingAvg: 4.95,
     ratingCount: 11,
-    cvFileName: 'CV_Notes_TranMinhKhoi_Fullstack.md',
+    cvFileName: 'CV_TranMinhKhoi_Fullstack.pdf',
     knowledgeText: `# Ghi chú học tập & FAQ — Trần Minh Khôi (20IT102)
 
 ## 1. Lộ trình học React + TypeScript trong 6 tuần cho sinh viên K23-K25
@@ -121,7 +122,7 @@ const SEED_MENTORS: SeedMentorInput[] = [
     sosResolved: 6,
     ratingAvg: 4.9,
     ratingCount: 8,
-    cvFileName: 'Guide_UIUX_Portfolio_LeNgocHan.md',
+    cvFileName: 'Guide_UIUX_Portfolio_LeNgocHan.pdf',
     knowledgeText: `# Sổ tay UI/UX & Figma — Lê Ngọc Hân (21DA205)
 
 ## 1. Nguyên tắc thiết kế giao diện Hackathon ăn điểm Ban Giám Khảo
@@ -152,7 +153,7 @@ const SEED_MENTORS: SeedMentorInput[] = [
     sosResolved: 11,
     ratingAvg: 4.88,
     ratingCount: 7,
-    cvFileName: 'DSA_Unity_Handbook_PhamHoangNam.md',
+    cvFileName: 'DSA_Unity_Handbook_PhamHoangNam.pdf',
     knowledgeText: `# Sổ tay DSA & Unity Game Dev — Phạm Hoàng Nam (21GT314)
 
 ## 1. Phương pháp học Cấu trúc dữ liệu & Giải thuật (C++ / DSA) không bị ngợp
@@ -179,7 +180,7 @@ const SEED_MENTORS: SeedMentorInput[] = [
     sosResolved: 4,
     ratingAvg: 4.92,
     ratingCount: 6,
-    cvFileName: 'PitchDeck_IELTS_VoThaoVy.md',
+    cvFileName: 'PitchDeck_IELTS_VoThaoVy.pdf',
     knowledgeText: `# Tài liệu Pitching Hackathon & IELTS — Võ Thảo Vy (22DM418)
 
 ## 1. Công thức bài thuyết trình Hackathon 5 phút chinh phục giám khảo
@@ -208,7 +209,7 @@ const SEED_MENTORS: SeedMentorInput[] = [
     sosResolved: 5,
     ratingAvg: 4.88,
     ratingCount: 5,
-    cvFileName: 'IoT_Python_Notes_DangKhanhLinh.md',
+    cvFileName: 'IoT_Python_Notes_DangKhanhLinh.pdf',
     knowledgeText: `# Ghi chú Kỹ thuật Máy tính, IoT & Python — Đặng Khánh Linh (22CE509)
 
 ## 1. Kiến trúc hệ thống IoT ổn định cho đồ án sinh viên
@@ -266,19 +267,27 @@ async function runSeed() {
     updatedAt: now,
   };
   await saveDoc(COLLECTIONS.USERS, adminUser.id, adminUser as unknown as Record<string, unknown>);
-  console.log(`✅ [1/6] Đã tạo tài khoản ADMIN: ${adminUser.email} / Admin@123 (${adminUser.studentId})`);
+  console.log(`✅ [1/6] Đã tạo tài khoản ADMIN: ${adminUser.email} / Unimentor@2026 (${adminUser.studentId})`);
 
-  // 2. Seed 5 Approved Mentors + Upload CV/Notes to SynapseOCS + Index AI Twin Embeddings + Availability Slots
+  // 2. Seed 6 Approved Mentors + Upload formatted PDF CV/Notes to SynapseOCS + Index AI Twin Embeddings + Availability Slots
   const createdMentors: Record<string, UserDoc> = {};
 
   for (const m of SEED_MENTORS) {
     const parsed = parseStudentId(m.studentId)!;
     const ocsKey = `mentor-cv/${m.id}/${m.cvFileName}`;
+    const pdfBuffer = await buildUnimentorPdfBuffer({
+      title: `Hồ sơ chuyên môn & Sổ tay Cố vấn — ${m.fullName}`,
+      subtitle: `${m.headline} (${parsed.studentId} · ${parsed.cohort})`,
+      author: `${m.fullName} (${parsed.studentId})`,
+      category: `Tài liệu Cố vấn · ${parsed.majorName}`,
+      tags: m.skills,
+      body: m.knowledgeText,
+    });
 
-    // Upload real knowledge file to SynapseOCS
+    // Upload real formatted PDF file to SynapseOCS
     try {
-      await synapse.ocs.putObject(env.synapse.ocsBucket, ocsKey, m.knowledgeText, {
-        contentType: 'text/markdown; charset=utf-8',
+      await synapse.ocs.putObject(env.synapse.ocsBucket, ocsKey, pdfBuffer, {
+        contentType: 'application/pdf',
       });
     } catch (err) {
       console.warn(`   ⚠️ OCS upload warning (${m.cvFileName}):`, (err as Error).message);
@@ -308,8 +317,8 @@ async function runSeed() {
         {
           key: ocsKey,
           fileName: m.cvFileName,
-          contentType: 'text/markdown',
-          size: Buffer.byteLength(m.knowledgeText, 'utf8'),
+          contentType: 'application/pdf',
+          size: pdfBuffer.length,
           uploadedAt: now,
         },
       ],
@@ -411,9 +420,17 @@ async function runSeed() {
 - Đã hoàn thành chứng chỉ Google Data Analytics và hỗ trợ các bạn K24-K25 môn Quản trị chuỗi cung ứng.
 - FAQ thường gặp: Cách phân tích bài toán tối ưu tồn kho EOQ, thiết kế dashboard theo dõi tỷ lệ giao hàng đúng hạn (OTIF), và chuẩn bị CV thực tập ngành E-Logistics.`;
 
-  const pendingOcsKey = `mentor-cv/usr_pending_1/CV_HuynhTanPhat_ELogistics.md`;
+  const pendingOcsKey = `mentor-cv/usr_pending_1/CV_HuynhTanPhat_ELogistics.pdf`;
+  const pendingPdfBuf = await buildUnimentorPdfBuffer({
+    title: 'Hồ sơ ứng tuyển Cố vấn & Sổ tay E-Logistics — Huỳnh Tấn Phát',
+    subtitle: 'E-Logistics & Supply Chain Data Analyst (22EL306 · K22)',
+    author: 'Huỳnh Tấn Phát (22EL306)',
+    category: 'Hồ sơ Cố vấn · E-Logistics',
+    tags: ['E-Logistics', 'SQL', 'PowerBI', 'Supply Chain'],
+    body: pendingKnowledge,
+  });
   await synapse.ocs
-    .putObject(env.synapse.ocsBucket, pendingOcsKey, pendingKnowledge, { contentType: 'text/markdown; charset=utf-8' })
+    .putObject(env.synapse.ocsBucket, pendingOcsKey, pendingPdfBuf, { contentType: 'application/pdf' })
     .catch(() => {});
 
   const pendingUser: UserDoc = {
@@ -437,9 +454,9 @@ async function runSeed() {
     cvFiles: [
       {
         key: pendingOcsKey,
-        fileName: 'CV_HuynhTanPhat_ELogistics.md',
-        contentType: 'text/markdown',
-        size: Buffer.byteLength(pendingKnowledge, 'utf8'),
+        fileName: 'CV_HuynhTanPhat_ELogistics.pdf',
+        contentType: 'application/pdf',
+        size: pendingPdfBuf.length,
         uploadedAt: now,
       },
     ],
@@ -516,7 +533,7 @@ async function runSeed() {
       senderId: createdMentors.usr_mentor_1.id,
       senderName: createdMentors.usr_mentor_1.fullName,
       senderRole: 'MENTOR',
-      content: 'Chào Minh Anh! Anh gợi ý em tách thành 3 bước rõ ràng: (1) Gom toàn bộ fetch API vào thư mục `src/lib/api.ts` có xử lý lỗi tập trung; (2) Viết custom hook `useAsyncData` kèm `AbortController` để tránh leak memory; (3) Thêm index SQL trên cột `user_id` và `created_at` ở backend để query dưới 20ms.',
+      content: 'Chào Mai Chi! Anh gợi ý em tách thành 3 bước rõ ràng: (1) Gom toàn bộ fetch API vào thư mục `src/lib/api.ts` có xử lý lỗi tập trung; (2) Viết custom hook `useAsyncData` kèm `AbortController` để tránh leak memory; (3) Thêm index SQL trên cột `user_id` và `created_at` ở backend để query dưới 20ms.',
       createdAt: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
     },
     {
@@ -675,7 +692,7 @@ async function runSeed() {
   console.log('  • MENTOR (Mẫu) : minhanh.mentor@unimentor.vn   / Unimentor@2026');
   console.log('  • MENTOR       : khoi.mentor@unimentor.edu.vn  / Mentor@123');
   console.log('  • MENTEE       : mentee@unimentor.edu.vn       / Student@123');
-  console.log('  • ADMIN        : admin@unimentor.edu.vn        / Admin@123');
+  console.log('  • ADMIN        : admin@unimentor.edu.vn        / Unimentor@2026');
   console.log('------------------------------------------------------------\n');
 }
 

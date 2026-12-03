@@ -158,7 +158,7 @@ export async function bootstrapSynapseInfrastructure(force = false): Promise<Boo
       slug: 'unimentor-mentor-approved',
       name: 'Unimentor - Phê duyệt hồ sơ Mentor',
       subject: '[Unimentor] Hồ sơ cố vấn của {{name}} đã được phê duyệt',
-      body: 'Kính chào {{name}}, hồ sơ Mentor của bạn đã được Ban quản trị phê duyệt. Bạn có thể kích hoạt Trợ lý AI Twin, tiếp nhận phiên hỗ trợ SOS 15 phút và quản lý lịch cố vấn 1–1.',
+      body: 'Kính chào {{name}}, hồ sơ Mentor của bạn đã được Ban quản trị phê duyệt. Bạn có thể kích hoạt Trợ lý AI Twin, tiếp nhận phiên hỗ trợ SOS 20 phút và quản lý lịch cố vấn 1–1.',
     },
     {
       slug: 'unimentor-booking-created',

@@ -124,7 +124,7 @@ export const SYNAPSE_SERVICE_MAPPING = [
     reason: 'Nhúng ngữ nghĩa hồ sơ & CV Mentor để tìm kiếm Vector/Hybrid chính xác, vận hành RAG AI Twin trả lời 24/7 theo tri thức riêng của từng Mentor và tự nhận diện khi cần đặt lịch gặp Mentor thật.',
   },
   {
-    feature: 'C. Hỗ trợ khẩn cấp SOS 15 phút (Điều phối tức thời)',
+    feature: 'C. Hỗ trợ khẩn cấp SOS 20 phút (Điều động tức thời & Hàng chờ)',
     code: 'C',
     services: ['Synapse Faststore (Distributed Locks + Presence)', 'SynapseStream', 'SynapseBase', 'SynapseNotifications'],
     endpoints: [
@@ -133,7 +133,7 @@ export const SYNAPSE_SERVICE_MAPPING = [
       '/v1/stream/topics/unimentor-sos-events/events',
       '/v1/base/collections/unimentor_sos_tickets/*',
     ],
-    reason: 'Khóa phân tán Faststore kết hợp Optimistic Concurrency (ifVersion) bảo đảm tuyệt đối chỉ 1 Cố vấn đầu tiên tiếp nhận phiên hỗ trợ không trùng lặp; SynapseStream gửi thông báo thời gian thực tới các Cố vấn trực tuyến đúng chuyên môn.',
+    reason: 'Trong 20 phút đầu, hệ thống ưu tiên điều động & thông báo khẩn cấp tới các Cố vấn trực tuyến; khóa phân tán Faststore + ifVersion chống tiếp nhận trùng; nếu hết 20 phút chưa có Cố vấn nhận sẽ tự động lui về hàng chờ để tiếp tục đợi.',
   },
   {
     feature: 'D. Đặt lịch 1–1, Chat Realtime & Auto-Roadmap',

@@ -24,7 +24,7 @@ import { WeeklyCalendarGrid } from '../components/WeeklyCalendarGrid';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
 import { getMentorCover, getUserAvatar } from '../lib/media';
-import { CalendarCellSlot, MAJORS, PublicUser, Review, TwinMessage, WeeklySchedule } from '../types';
+import { Booking, CalendarCellSlot, MAJORS, PublicUser, Review, TwinMessage, WeeklySchedule } from '../types';
 
 const SHORT_DAY: Record<number, string> = {
   1: 'T2',
@@ -44,6 +44,7 @@ export const MentorDetailPage: React.FC = () => {
 
   const [mentor, setMentor] = useState<PublicUser | null>(null);
   const [weeklySchedule, setWeeklySchedule] = useState<WeeklySchedule | null>(null);
+  const [myBookingsWithMentor, setMyBookingsWithMentor] = useState<Booking[]>([]);
   const [weekOffset, setWeekOffset] = useState(0);
   const [loadingWeek, setLoadingWeek] = useState(false);
   const [weekModalOpen, setWeekModalOpen] = useState(false);
@@ -92,10 +93,13 @@ export const MentorDetailPage: React.FC = () => {
     if (!id) return;
     setLoadingWeek(true);
     try {
-      const res = await apiRequest<{ schedule: WeeklySchedule }>(
+      const res = await apiRequest<{ schedule: WeeklySchedule; myBookingsWithMentor?: Booking[] }>(
         `/api/mentors/${id}/schedule?weekOffset=${offset}`
       );
       setWeekOffset(offset);
+      if (Array.isArray(res.myBookingsWithMentor)) {
+        setMyBookingsWithMentor(res.myBookingsWithMentor);
+      }
       applyScheduleSelection(res.schedule);
     } catch {
       // ignore
@@ -112,12 +116,14 @@ export const MentorDetailPage: React.FC = () => {
         apiRequest<{
           mentor: PublicUser;
           weeklySchedule: WeeklySchedule;
+          myBookingsWithMentor?: Booking[];
           reviews: Review[];
           aiTwinMeta: { chunksCount: number; sources: string[] };
         }>(`/api/mentors/${id}`),
         apiRequest<{ messages: TwinMessage[] }>(`/api/mentors/${id}/twin/history`).catch(() => ({ messages: [] })),
       ]);
       setMentor(detail.mentor);
+      setMyBookingsWithMentor(detail.myBookingsWithMentor || []);
       setReviews(detail.reviews || []);
       setAiTwinMeta(detail.aiTwinMeta || { chunksCount: 0, sources: [] });
       setMessages(hist.messages || []);
@@ -142,7 +148,7 @@ export const MentorDetailPage: React.FC = () => {
     loadDetail();
   }, [id]);
 
-  // Live update Mentee's available slots when Mentor updates Google Calendar busy blocks or a slot is booked
+  // Live update Mentee's available slots when Mentor updates Google Calendar busy blocks or any booking changes
   useEffect(() => {
     return subscribeRealtime((ev) => {
       if (!id) return;
@@ -154,6 +160,11 @@ export const MentorDetailPage: React.FC = () => {
       } else if (ev.eventType === 'BOOKING_CREATED' || ev.eventType === 'BOOKING_UPDATED') {
         const b = ev.data as { mentorId?: string };
         if (b?.mentorId === id) {
+          loadMentorSchedule(weekOffset);
+        }
+      } else if (ev.eventType === 'BOOKING_COMPLETED') {
+        const payload = ev.data as { booking?: { mentorId?: string } };
+        if (payload?.booking?.mentorId === id) {
           loadMentorSchedule(weekOffset);
         }
       }
@@ -235,7 +246,7 @@ export const MentorDetailPage: React.FC = () => {
     }
     setBookingLoading(true);
     try {
-      await apiRequest('/api/bookings', {
+      const res = await apiRequest<{ booking: Booking }>('/api/bookings', {
         method: 'POST',
         body: JSON.stringify({
           slotId: selectedSlotId,
@@ -243,9 +254,9 @@ export const MentorDetailPage: React.FC = () => {
           goal: goal.trim(),
         }),
       });
-      pushToast('Đã gửi yêu cầu đặt lịch 1–1!', 'Mentor sẽ nhận thông báo tức thì.');
+      pushToast('Đã gửi yêu cầu đặt lịch 1–1!', 'Lịch hẹn đã đồng bộ hai phía giữa bạn và Cố vấn.');
       setGoal('');
-      navigate('/sessions');
+      navigate(res.booking?.id ? `/sessions?booking=${res.booking.id}` : '/sessions');
     } catch (err) {
       pushToast('Đặt lịch chưa thành công', (err as Error).message, 'error');
     } finally {
@@ -368,7 +379,7 @@ export const MentorDetailPage: React.FC = () => {
                 to="/sos"
                 className="inline-flex items-center gap-1.5 rounded-2xl border border-blossom-200 bg-[#fff0f7] px-4 py-2.5 text-xs font-bold text-[#d1247a] hover:bg-blossom-100 transition"
               >
-                <Zap className="h-4 w-4" /> SOS 15p
+                <Zap className="h-4 w-4" /> SOS 20p
               </Link>
             </div>
           </div>
@@ -402,6 +413,9 @@ export const MentorDetailPage: React.FC = () => {
                     className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-[#d2e4de] bg-[#f5f8f7] px-3 py-1.5 text-[11px] font-semibold text-[#0A5C36] hover:border-[#0A5C36] transition"
                   >
                     <FileText className="h-3.5 w-3.5 shrink-0" />
+                    <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[9px] font-extrabold text-rose-700 shrink-0">
+                      PDF
+                    </span>
                     <span className="truncate">{f.fileName}</span>
                   </a>
                 ))}
@@ -649,6 +663,56 @@ export const MentorDetailPage: React.FC = () => {
             <p className="mt-1 text-xs text-[#4e6b63]">
               Tự động lọc trừ lịch bận & lịch đã đặt của Mentor trong tuần.
             </p>
+
+            {/* Direct Synced Appointments between current user and this Mentor */}
+            {user?.id !== mentor.id && myBookingsWithMentor.length > 0 && (
+              <div className="mt-3 rounded-2xl border border-[#a8cac0] bg-[#eaf4f1]/70 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold text-[#0A5C36]">
+                    📅 Lịch hẹn đã đồng bộ với {mentor.fullName.split(' ').slice(-2).join(' ')} ({myBookingsWithMentor.length})
+                  </span>
+                  <Link to="/sessions" className="text-[10px] font-bold text-[#0A5C36] hover:underline">
+                    Quản lý →
+                  </Link>
+                </div>
+                <div className="space-y-1.5">
+                  {myBookingsWithMentor.slice(0, 3).map((b) => {
+                    const statusLabel =
+                      b.status === 'PENDING'
+                        ? 'Chờ duyệt'
+                        : b.status === 'COMPLETED'
+                          ? 'Hoàn thành'
+                          : 'Đã xác nhận';
+                    const statusCls =
+                      b.status === 'PENDING'
+                        ? 'bg-amber-100 text-amber-800 border-amber-200'
+                        : b.status === 'COMPLETED'
+                          ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                          : 'bg-[#0A5C36] text-white border-[#0A5C36]';
+                    return (
+                      <Link
+                        key={b.id}
+                        to={`/sessions?booking=${b.id}`}
+                        className="block rounded-xl border border-[#d2e4de] bg-white px-3 py-2 hover:border-[#0A5C36] transition"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] font-extrabold text-[#0A5C36]">
+                            {b.date.slice(8, 10)}/{b.date.slice(5, 7)} · {b.startTime}–{b.endTime}
+                          </span>
+                          <span className={`rounded-full border px-2 py-0.5 text-[9px] font-bold ${statusCls}`}>
+                            {statusLabel}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] font-semibold text-[#08211b] line-clamp-1">{b.goal}</p>
+                        <span className="text-[10px] text-[#708c84]">
+                          {b.mode === 'CAMPUS' ? '📍 Tại trường' : '💻 Online'} · Nhấn để mở phòng trao đổi
+                        </span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {user?.id === mentor.id ? (
               <div className="mt-4 rounded-2xl bg-[#eaf4f1] border border-[#a8cac0] p-4 text-xs text-[#0A5C36] space-y-2">
@@ -927,6 +991,10 @@ export const MentorDetailPage: React.FC = () => {
                 setSelectedDay(cell.date);
                 setSelectedSlotId(cell.id);
                 setWeekModalOpen(false);
+              }}
+              onSelectBookedSession={(bookingId: string) => {
+                setWeekModalOpen(false);
+                navigate(`/sessions?booking=${bookingId}`);
               }}
             />
           </div>

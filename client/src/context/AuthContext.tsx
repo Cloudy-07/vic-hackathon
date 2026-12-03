@@ -117,6 +117,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const es = new EventSource(`/api/system/realtime?token=${encodeURIComponent(token)}`);
     const eventTypes = [
       'SOS_CREATED',
+      'SOS_WAITING',
+      'SOS_REDISPATCHED',
       'SOS_CLAIMED',
       'SOS_RESOLVED',
       'CHAT_MESSAGE',

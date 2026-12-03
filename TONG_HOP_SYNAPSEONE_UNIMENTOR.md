@@ -64,7 +64,7 @@ flowchart TB
   3. `unimentor_knowledge_chunks` — từng đoạn tri thức CV/ghi chú kèm vector `embedding` cho AI Twin
   4. `unimentor_slots` — khung giờ cố vấn
   5. `unimentor_bookings` — lịch hẹn 1–1 (`PENDING`, `CONFIRMED`, `REJECTED`, `COMPLETED`)
-  6. `unimentor_sos_tickets` — yêu cầu hỗ trợ khẩn cấp SOS 15 phút (`OPEN`, `CLAIMED`, `RESOLVED`, `EXPIRED`)
+  5. `unimentor_sos_tickets` — yêu cầu điều động hỗ trợ khẩn cấp SOS 20 phút (`OPEN` → `WAITING` nếu hết 20p chưa ai nhận → `CLAIMED` → `RESOLVED`/`EXPIRED`)
   7. `unimentor_chat_messages` — tin nhắn phòng Chat 1–1 và phòng SOS
   8. `unimentor_roadmaps` — lộ trình học tập tự động (Auto-Roadmap) kèm danh sách hạng mục và hạn hoàn thành
   9. `unimentor_reviews` — đánh giá 1–5 sao sau buổi cố vấn
@@ -158,7 +158,7 @@ flowchart TB
 - **Cơ chế cầu nối Realtime lai (Hybrid Stream → SSE)** trong [server/src/synapse/realtime.ts](file:///d:/VIC%20hackathon/server/src/synapse/realtime.ts):
   1. Khi phát sự kiện (`publishRealtimeEvent`), backend vừa ghi lên `client.stream.publish(topic, payload)` (lưu vết bền vững trên cloud), vừa đẩy trực tiếp tới các trình duyệt đang mở kết nối **Server-Sent Events (`EventSource`)** qua `/api/system/realtime` với độ trễ gần `0ms`.
   2. Vòng lặp `startSynapseStreamTailer()` (chu kỳ `4000ms` kèm backoff khi gặp `429`) liên tục đọc `stream.read(topic, { fromId })` và khử trùng bằng `seenEventIds`, giúp đồng bộ cả sự kiện phát từ instance khác hoặc từ CLI/Workflow.
-- **Các loại sự kiện realtime đang chạy:** `SOS_CREATED`, `SOS_CLAIMED`, `SOS_RESOLVED`, `CHAT_MESSAGE`, `BOOKING_CREATED`, `BOOKING_UPDATED`, `BOOKING_COMPLETED`, `MENTOR_SCHEDULE_UPDATED`, `NOTIFICATION_NEW`, `MENTOR_APPLICATION_NEW`.
+- **Các loại sự kiện realtime đang chạy:** `SOS_CREATED`, `SOS_WAITING`, `SOS_REDISPATCHED`, `SOS_CLAIMED`, `SOS_RESOLVED`, `CHAT_MESSAGE`, `BOOKING_CREATED`, `BOOKING_UPDATED`, `BOOKING_COMPLETED`, `MENTOR_SCHEDULE_UPDATED`, `NOTIFICATION_NEW`, `MENTOR_APPLICATION_NEW`.
 
 ---
 
@@ -180,9 +180,10 @@ Ba dịch vụ này tạo nên **trục tự động hóa hậu cần (Automatio
 
 ## 3. Sơ đồ phối hợp liên dịch vụ ở 2 luồng "ăn điểm" nhất
 
-### Luồng 1: Chống tiếp nhận trùng SOS 15 phút (Khóa 2 lớp)
+### Luồng 1: Điều động SOS 20 phút, tự lui về hàng chờ & khóa 2 lớp chống nhận trùng
 ```mermaid
 sequenceDiagram
+    participant Mentee as Học viên
     participant M1 as Cố vấn A
     participant M2 as Cố vấn B
     participant API as Unimentor API
@@ -190,23 +191,28 @@ sequenceDiagram
     participant Base as SynapseBase
     participant Stream as SynapseStream
 
-    par Hai Cố vấn nhấn Tiếp nhận cùng lúc
-        M1->>API: POST /api/sos/:id/claim
-        M2->>API: POST /api/sos/:id/claim
+    Mentee->>API: POST /api/sos (Cửa sổ điều động khẩn cấp 20 phút)
+    API->>Base: Lưu ticket (status=OPEN, dispatchExpiresAt=+20p)
+    API->>Stream: Phát SOS_CREATED + cảnh báo khẩn cấp tới Cố vấn trực tuyến
+
+    alt Có Cố vấn tiếp nhận trong 20p (hoặc từ hàng chờ WAITING)
+        par Hai Cố vấn nhấn Tiếp nhận cùng lúc
+            M1->>API: POST /api/sos/:id/claim
+            M2->>API: POST /api/sos/:id/claim
+        end
+        API->>FS: lockAcquire(sos-claim-id, waitMs=0) [Cố vấn A]
+        FS-->>API: acquired: true, token
+        API->>FS: lockAcquire(sos-claim-id, waitMs=0) [Cố vấn B]
+        FS-->>API: acquired: false
+        API-->>M2: HTTP 409 ALREADY_CLAIMED
+        API->>Base: setDocument(status=CLAIMED, expiresAt=+20p, ifVersion=v1)
+        API->>Stream: publish(SOS_CLAIMED) & mở phòng trao đổi 20:00
+        API->>FS: lockRelease(sos-claim-id, token)
+        API-->>M1: HTTP 200 OK
+    else Hết 20 phút chưa có Cố vấn nhận
+        API->>Base: Tự động chuyển status=WAITING (lui về hàng chờ tiếp tục đợi)
+        API->>Stream: publish(SOS_WAITING) & thông báo Học viên
     end
-
-    API->>FS: lockAcquire(sos-claim-id, waitMs=0) [Cố vấn A]
-    FS-->>API: acquired: true, token
-    API->>FS: lockAcquire(sos-claim-id, waitMs=0) [Cố vấn B]
-    FS-->>API: acquired: false
-    API-->>M2: HTTP 409 ALREADY_CLAIMED (bị chặn ngay!)
-
-    API->>Base: getDocument(ticket) -> version v1
-    API->>Base: setDocument(status=CLAIMED, expiresAt=+15p, ifVersion=v1)
-    Base-->>API: 200 OK (version v2)
-    API->>Stream: publish(SOS_CLAIMED) & publish(CHAT_MESSAGE)
-    API->>FS: lockRelease(sos-claim-id, token)
-    API-->>M1: HTTP 200 OK (Mở phòng chat đếm ngược 15:00)
 ```
 
 ### Luồng 2: Hoàn tất buổi cố vấn 1–1 → Chuỗi tự động hóa 6 dịch vụ

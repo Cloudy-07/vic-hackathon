@@ -6,6 +6,7 @@ import { AuthedRequest, requireApprovedMentor, requireAuth, requireSynapseReady 
 import { generateAutoRoadmapFromSession } from '../services/ai.service';
 import { recordMentorshipEdge, syncUserGraphNode } from '../services/graph.service';
 import {
+  buildMenteeWeeklyAgenda,
   buildMentorWeeklySchedule,
   mergeMentorWeekBusySlots,
   parseCanonicalSlotId,
@@ -35,16 +36,68 @@ const upload = multer({
 
 router.use(requireSynapseReady, requireAuth);
 
-// GET /api/bookings/weekly-schedule?weekOffset=0 — Mentor's Google Calendar 7-day grid
+// GET /api/bookings/sync?weekOffset=0 — Single-shot synchronized bookings + weekly calendar payload (saves SynapseBase quota)
+router.get('/sync', async (req: AuthedRequest, res) => {
+  try {
+    const weekOffset = Math.max(-1, Math.min(8, Number(req.query.weekOffset || 0) || 0));
+    const userId = req.user!.id;
+    const allUserBookings = (await listAllDocs<BookingDoc>(COLLECTIONS.BOOKINGS))
+      .map((w) => w.data)
+      .filter((b) => b.menteeId === userId || b.mentorId === userId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const asMentee = allUserBookings.filter((b) => b.menteeId === userId);
+    const asMentor = allUserBookings.filter((b) => b.mentorId === userId);
+
+    const menteeSchedule = buildMenteeWeeklyAgenda(asMentee, weekOffset);
+    const weeklySchedule =
+      req.user!.isMentor && req.userDoc
+        ? buildMentorWeeklySchedule(req.userDoc, asMentor, weekOffset, new Date(), {
+            viewerUserId: userId,
+            ownAsMenteeBookings: asMentee,
+          })
+        : null;
+
+    res.json({
+      bookings: allUserBookings,
+      asMentee,
+      asMentor,
+      menteeSchedule,
+      weeklySchedule,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'SYNC_BOOKINGS_FAILED', message: (err as Error).message });
+  }
+});
+
+// GET /api/bookings/mentee-schedule?weekOffset=0 — Synchronized 7-day agenda for Mentee's booked sessions
+router.get('/mentee-schedule', async (req: AuthedRequest, res) => {
+  try {
+    const weekOffset = Math.max(-1, Math.min(8, Number(req.query.weekOffset || 0) || 0));
+    const menteeBookings = (await listAllDocs<BookingDoc>(COLLECTIONS.BOOKINGS))
+      .map((w) => w.data)
+      .filter((b) => b.menteeId === req.user!.id);
+
+    const schedule = buildMenteeWeeklyAgenda(menteeBookings, weekOffset);
+    res.json({ schedule });
+  } catch (err) {
+    res.status(500).json({ error: 'GET_MENTEE_SCHEDULE_FAILED', message: (err as Error).message });
+  }
+});
+
+// GET /api/bookings/weekly-schedule?weekOffset=0 — Mentor's Google Calendar 7-day grid (includes own Mentee bookings too)
 router.get('/weekly-schedule', requireApprovedMentor, async (req: AuthedRequest, res) => {
   try {
     const weekOffset = Math.max(-1, Math.min(8, Number(req.query.weekOffset || 0) || 0));
     const mentor = req.userDoc!;
-    const mentorBookings = (await listAllDocs<BookingDoc>(COLLECTIONS.BOOKINGS))
-      .map((w) => w.data)
-      .filter((b) => b.mentorId === mentor.id);
+    const allBookings = (await listAllDocs<BookingDoc>(COLLECTIONS.BOOKINGS)).map((w) => w.data);
+    const mentorBookings = allBookings.filter((b) => b.mentorId === mentor.id);
+    const ownAsMenteeBookings = allBookings.filter((b) => b.menteeId === mentor.id);
 
-    const schedule = buildMentorWeeklySchedule(mentor, mentorBookings, weekOffset);
+    const schedule = buildMentorWeeklySchedule(mentor, mentorBookings, weekOffset, new Date(), {
+      viewerUserId: mentor.id,
+      ownAsMenteeBookings,
+    });
     res.json({ schedule });
   } catch (err) {
     res.status(500).json({ error: 'GET_WEEKLY_SCHEDULE_FAILED', message: (err as Error).message });
@@ -78,11 +131,14 @@ router.put('/weekly-schedule', requireApprovedMentor, async (req: AuthedRequest,
 
     await saveDoc(COLLECTIONS.USERS, mentor.id, updatedMentor as unknown as Record<string, unknown>);
 
-    const mentorBookings = (await listAllDocs<BookingDoc>(COLLECTIONS.BOOKINGS))
-      .map((w) => w.data)
-      .filter((b) => b.mentorId === mentor.id);
+    const allBookings = (await listAllDocs<BookingDoc>(COLLECTIONS.BOOKINGS)).map((w) => w.data);
+    const mentorBookings = allBookings.filter((b) => b.mentorId === mentor.id);
+    const ownAsMenteeBookings = allBookings.filter((b) => b.menteeId === mentor.id);
 
-    const schedule = buildMentorWeeklySchedule(updatedMentor, mentorBookings, weekOffset);
+    const schedule = buildMentorWeeklySchedule(updatedMentor, mentorBookings, weekOffset, new Date(), {
+      viewerUserId: mentor.id,
+      ownAsMenteeBookings,
+    });
 
     await publishRealtimeEvent(
       STREAM_TOPICS.BOOKING,
@@ -268,9 +324,24 @@ router.post('/', async (req: AuthedRequest, res) => {
       mode = mentor.preferredMode;
     }
 
-    const allBookings = (await listAllDocs<BookingDoc>(COLLECTIONS.BOOKINGS))
-      .map((w) => w.data)
-      .filter((b) => b.mentorId === mentor.id);
+    const everyBooking = (await listAllDocs<BookingDoc>(COLLECTIONS.BOOKINGS)).map((w) => w.data);
+    const allBookings = everyBooking.filter((b) => b.mentorId === mentor.id);
+
+    // Verify Mentee doesn't already have another active booking at the exact same date & time
+    const menteeConflict = everyBooking.find(
+      (b) =>
+        b.menteeId === req.user!.id &&
+        b.date === date &&
+        b.startTime === startTime &&
+        (b.status === 'PENDING' || b.status === 'CONFIRMED')
+    );
+    if (menteeConflict) {
+      res.status(409).json({
+        error: 'MENTEE_SCHEDULE_CONFLICT',
+        message: `Bạn đã có lịch hẹn khác với ${menteeConflict.mentorName} vào khung giờ ${date} (${startTime}–${endTime}).`,
+      });
+      return;
+    }
 
     // Verify not marked BUSY in Mentor's Google Calendar and not already booked
     const conflictBooking = allBookings.find(
@@ -344,6 +415,12 @@ router.post('/', async (req: AuthedRequest, res) => {
       key: bookingId,
       targetUserIds: [mentor.id, mentee.id],
     });
+    await publishRealtimeEvent(
+      STREAM_TOPICS.BOOKING,
+      'MENTOR_SCHEDULE_UPDATED',
+      { mentorId: mentor.id, bookingId, date, startTime, status: 'PENDING' },
+      { key: mentor.id }
+    );
 
     await sendAppNotification({
       userId: mentor.id,
@@ -444,6 +521,12 @@ router.post('/:id/status', requireApprovedMentor, async (req: AuthedRequest, res
         key: booking.id,
         targetUserIds: [booking.mentorId, booking.menteeId],
       });
+      await publishRealtimeEvent(
+        STREAM_TOPICS.BOOKING,
+        'MENTOR_SCHEDULE_UPDATED',
+        { mentorId: booking.mentorId, bookingId: booking.id, date: booking.date, startTime: booking.startTime, status: 'REJECTED' },
+        { key: booking.mentorId }
+      );
 
       res.json({ booking: updatedBooking });
       return;
@@ -460,7 +543,7 @@ router.post('/:id/status', requireApprovedMentor, async (req: AuthedRequest, res
         senderId: 'system',
         senderName: 'Unimentor',
         senderRole: 'SYSTEM',
-        content: `✅ Mentor ${booking.mentorName} đã xác nhận lịch hẹn (${booking.date} · ${booking.startTime}–${booking.endTime}). Phòng Chat 1–1 đã mở khóa — hai bạn có thể gửi tin nhắn và ảnh/tệp đính kèm!`,
+        content: `✅ Cố vấn ${booking.mentorName} đã xác nhận lịch hẹn (${booking.date} · ${booking.startTime}–${booking.endTime}). Phòng trao đổi 1–1 đã mở khóa — hai bên có thể nhắn tin và gửi tài liệu PDF/hình ảnh đính kèm.`,
         createdAt: now,
       };
       await saveDoc(COLLECTIONS.CHAT_MESSAGES, sysMsg.id, sysMsg as unknown as Record<string, unknown>);
@@ -468,8 +551,8 @@ router.post('/:id/status', requireApprovedMentor, async (req: AuthedRequest, res
       await sendAppNotification({
         userId: booking.menteeId,
         type: 'BOOKING',
-        title: `✅ Mentor ${booking.mentorName} đã xác nhận lịch 1–1!`,
-        body: `Phòng Chat 1–1 cho buổi học ${booking.date} ${booking.startTime} đã mở khóa.`,
+        title: `✅ Cố vấn ${booking.mentorName} đã xác nhận lịch 1–1`,
+        body: `Phòng trao đổi 1–1 cho buổi cố vấn ${booking.date} ${booking.startTime} đã mở khóa.`,
         link: `/sessions?booking=${booking.id}`,
       });
 
@@ -477,6 +560,12 @@ router.post('/:id/status', requireApprovedMentor, async (req: AuthedRequest, res
         key: booking.id,
         targetUserIds: [booking.mentorId, booking.menteeId],
       });
+      await publishRealtimeEvent(
+        STREAM_TOPICS.BOOKING,
+        'MENTOR_SCHEDULE_UPDATED',
+        { mentorId: booking.mentorId, bookingId: booking.id, date: booking.date, startTime: booking.startTime, status: 'CONFIRMED' },
+        { key: booking.mentorId }
+      );
       await publishRealtimeEvent(STREAM_TOPICS.CHAT, 'CHAT_MESSAGE', sysMsg, {
         key: booking.id,
         targetUserIds: [booking.mentorId, booking.menteeId],
@@ -610,6 +699,12 @@ router.post('/:id/status', requireApprovedMentor, async (req: AuthedRequest, res
       key: booking.id,
       targetUserIds: [booking.mentorId, booking.menteeId],
     });
+    await publishRealtimeEvent(
+      STREAM_TOPICS.BOOKING,
+      'MENTOR_SCHEDULE_UPDATED',
+      { mentorId: booking.mentorId, bookingId: booking.id, date: booking.date, startTime: booking.startTime, status: 'COMPLETED' },
+      { key: booking.mentorId }
+    );
     await publishRealtimeEvent(STREAM_TOPICS.CHAT, 'CHAT_MESSAGE', sysMsg, {
       key: booking.id,
       targetUserIds: [booking.mentorId, booking.menteeId],

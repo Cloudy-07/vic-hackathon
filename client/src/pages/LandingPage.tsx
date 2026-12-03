@@ -60,7 +60,7 @@ const FEATURES = [
     id: 'sos' as const,
     icon: Zap,
     badgeTone: 'blossom' as const,
-    title: 'Hỗ trợ khẩn cấp 15 phút',
+    title: 'Điều động khẩn cấp 20 phút',
     desc: 'Gửi yêu cầu giải đáp kỹ thuật khẩn cấp, kết nối trực tiếp với Cố vấn đang trực tuyến trong phòng trao đổi đếm ngược.',
   },
   {
@@ -173,8 +173,8 @@ const STEPS = [
   {
     num: '2',
     icon: Zap,
-    title: 'Hỏi AI Twin & SOS 15p',
-    desc: 'Trao đổi 24/7 cùng AI Twin hoặc gửi yêu cầu SOS 15 phút khi cần giải đáp kỹ thuật khẩn cấp.',
+    title: 'Hỏi AI Twin & SOS 20p',
+    desc: 'Trao đổi 24/7 cùng AI Twin hoặc kích hoạt điều động khẩn cấp 20 phút khi cần giải đáp chuyên môn ngay.',
   },
   {
     num: '3',
@@ -196,8 +196,8 @@ const FAQS = [
     a: 'Mỗi AI Twin chỉ trả lời dựa trên CV, tài liệu và kinh nghiệm thực tế của chính Mentor đã được Admin xác thực, đồng thời tự gợi ý đặt lịch 1–1 khi cần kèm sâu.',
   },
   {
-    q: 'Chế độ SOS 15 phút ghép Mentor như thế nào?',
-    a: 'Tín hiệu SOS được gửi tức thời tới các Mentor đang bật Online cùng chuyên môn; người nhận đầu tiên sẽ mở ngay phòng chat đếm ngược 15 phút riêng tư.',
+    q: 'Chế độ điều động SOS 20 phút hoạt động như thế nào?',
+    a: 'Khi học viên gửi yêu cầu, hệ thống điều động và cảnh báo khẩn cấp tới các Cố vấn trực tuyến trong 20 phút để tiếp nhận nhanh nhất; nếu hết 20 phút chưa có người nhận, yêu cầu sẽ tự động lui về hàng chờ và tiếp tục đợi.',
   },
   {
     q: 'Sinh viên khóa dưới có thể đăng ký trở thành Mentor không?',
@@ -325,7 +325,7 @@ export const LandingPage: React.FC = () => {
             </h1>
 
             <p className="mt-4 text-sm sm:text-base text-pine-100/95 max-w-xl leading-relaxed">
-              Đồng hành cùng đội ngũ cố vấn học tập đã xác thực trong không gian trao đổi riêng tư — tích hợp AI Twin 24/7, hỗ trợ khẩn cấp 15 phút và lộ trình cá nhân hóa.
+              Đồng hành cùng đội ngũ cố vấn học tập đã xác thực trong không gian trao đổi riêng tư — tích hợp AI Twin 24/7, điều động SOS khẩn cấp 20 phút và lộ trình cá nhân hóa.
             </p>
 
             <div className="mt-7 flex flex-wrap items-center gap-3.5">
@@ -353,7 +353,7 @@ export const LandingPage: React.FC = () => {
                 <ShieldCheck className="h-4 w-4 text-[#FF69B4]" /> Phòng học riêng tư 1–1
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <Clock className="h-4 w-4 text-[#FF69B4]" /> Hỗ trợ SOS 15 phút
+                <Clock className="h-4 w-4 text-[#FF69B4]" /> Điều động SOS 20 phút
               </span>
             </div>
           </div>

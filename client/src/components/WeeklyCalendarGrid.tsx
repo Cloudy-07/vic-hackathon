@@ -42,12 +42,13 @@ function getTodayLocal(): string {
 }
 
 interface WeeklyCalendarGridProps {
-  mode: 'mentor-busy' | 'mentee-select';
+  mode: 'mentor-busy' | 'mentee-select' | 'mentee-agenda';
   schedule: WeeklySchedule | null;
   loading?: boolean;
   saving?: boolean;
+  activeBookingId?: string;
   onChangeWeek: (nextOffset: number) => void;
-  // Mentor busy mode props
+  // Mentor busy / Mentee agenda props
   onSaveBusy?: (busyKeys: string[], preferredMode: 'ONLINE' | 'CAMPUS') => void;
   onSelectBookedSession?: (bookingId: string) => void;
   // Mentee select mode props
@@ -60,6 +61,7 @@ export const WeeklyCalendarGrid: React.FC<WeeklyCalendarGridProps> = ({
   schedule,
   loading = false,
   saving = false,
+  activeBookingId,
   onChangeWeek,
   onSaveBusy,
   onSelectBookedSession,
@@ -160,6 +162,10 @@ export const WeeklyCalendarGrid: React.FC<WeeklyCalendarGridProps> = ({
   const freeCount = schedule.cells.filter(
     (c) => c.state !== 'BOOKED' && c.state !== 'PAST' && !localBusy.has(c.key)
   ).length;
+  const bookedCells = schedule.cells
+    .filter((c) => c.state === 'BOOKED' && (mode !== 'mentee-select' || c.isOwnBooking))
+    .sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`));
+  const bookedCount = bookedCells.length;
 
   return (
     <div className="min-w-0 w-full rounded-3xl border border-[#d2e4de] bg-white p-4 sm:p-5 shadow-card select-none">
@@ -200,7 +206,9 @@ export const WeeklyCalendarGrid: React.FC<WeeklyCalendarGridProps> = ({
           </span>
 
           <span className="rounded-full bg-[#eaf4f1] px-2.5 py-0.5 text-[11px] font-bold text-[#0A5C36]">
-            {freeCount} giờ trống
+            {mode === 'mentee-agenda'
+              ? `${bookedCount} lịch hẹn tuần này`
+              : `${freeCount} giờ trống · ${bookedCount} lịch hẹn`}
           </span>
         </div>
 
@@ -262,21 +270,99 @@ export const WeeklyCalendarGrid: React.FC<WeeklyCalendarGridProps> = ({
       <div className="mt-2.5 mb-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#4e6b63]">
         <p>
           {mode === 'mentor-busy'
-            ? 'Nhấn hoặc kéo chuột trên bảng giờ để đánh dấu thời gian Bận. Mentee sẽ chỉ nhìn thấy các khung giờ Còn trống.'
-            : 'Chọn một khung giờ Còn trống màu xanh để đặt lịch cố vấn 1–1 với Mentor.'}
+            ? 'Nhấn hoặc kéo chuột trên bảng giờ để đánh dấu thời gian Bận. Lịch trống và lịch hẹn được đồng bộ thời gian thực tới Học viên.'
+            : mode === 'mentee-agenda'
+              ? 'Lịch cố vấn 1–1 đã đặt của bạn được đồng bộ thời gian thực với lịch của Cố vấn. Nhấn vào ô lịch để mở phòng trao đổi.'
+              : 'Chọn một khung giờ Còn trống màu xanh để đặt lịch cố vấn 1–1 với Cố vấn.'}
         </p>
         <div className="flex flex-wrap items-center gap-3 font-semibold">
+          {mode !== 'mentee-agenda' && (
+            <>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-3 w-3 rounded bg-[#eaf4f1] border border-[#8ab8aa]" /> Còn trống
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-3 w-3 rounded bg-[#fff0f6] border border-[#f2a7cb]" /> Bận
+              </span>
+            </>
+          )}
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded bg-[#eaf4f1] border border-[#8ab8aa]" /> Còn trống
+            <span className="h-3 w-3 rounded bg-amber-100 border border-amber-300" /> Chờ xác nhận
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded bg-[#fff0f6] border border-[#f2a7cb]" /> Bận
+            <span className="h-3 w-3 rounded bg-[#0A5C36]" /> Đã xác nhận
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded bg-[#0A5C36]" /> Đã có hẹn
+            <span className="h-3 w-3 rounded bg-emerald-100 border border-emerald-300" /> Hoàn thành
           </span>
         </div>
       </div>
+
+      {/* Direct Synced Appointments Strip for Current Week */}
+      {bookedCells.length > 0 && (
+        <div className="mb-3 rounded-2xl border border-[#d2e4de] bg-[#f8fbfa] p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-extrabold text-[#0A5C36]">
+              📅 Lịch hẹn đã đồng bộ trong tuần ({bookedCells.length})
+            </span>
+            <span className="text-[10px] font-medium text-[#708c84]">
+              Nhấn trực tiếp vào từng lịch để mở phòng trao đổi 1–1
+            </span>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {bookedCells.map((c) => {
+              const isAsMentee = mode === 'mentee-agenda' || mode === 'mentee-select' || c.bookingRole === 'MENTEE';
+              const partnerLabel = isAsMentee
+                ? `Mentor: ${c.mentorName || 'Cố vấn'}`
+                : `Mentee: ${c.menteeName || 'Học viên'}`;
+              const statusLabel =
+                c.bookingStatus === 'PENDING'
+                  ? 'Chờ duyệt'
+                  : c.bookingStatus === 'COMPLETED'
+                    ? 'Hoàn thành'
+                    : 'Đã xác nhận';
+              const badgeCls =
+                c.bookingStatus === 'PENDING'
+                  ? 'bg-amber-100 text-amber-800 border-amber-200'
+                  : c.bookingStatus === 'COMPLETED'
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                    : 'bg-[#0A5C36] text-white border-[#0A5C36]';
+              const isSelected = Boolean(activeBookingId && c.bookingId === activeBookingId);
+              const { day, month } = formatShortDate(c.date);
+
+              return (
+                <button
+                  key={`strip_${c.key}`}
+                  type="button"
+                  onClick={() => c.bookingId && onSelectBookedSession?.(c.bookingId)}
+                  className={`flex flex-col gap-1 rounded-xl border p-2.5 text-left transition ${
+                    isSelected
+                      ? 'border-[#0A5C36] bg-[#eaf4f1]/80 ring-2 ring-[#0A5C36]/20'
+                      : 'border-[#d2e4de] bg-white hover:border-[#0A5C36] hover:bg-[#f4faf7]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="font-mono text-[10px] font-extrabold text-[#0A5C36]">
+                      {DAY_LABELS[c.dayOfWeek]} {day}/{month} · {c.startTime}–{c.endTime}
+                    </span>
+                    <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-bold ${badgeCls}`}>
+                      {statusLabel}
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-extrabold text-[#08211b] truncate">{partnerLabel}</p>
+                  {c.bookingGoal && (
+                    <p className="text-[10px] text-[#4e6b63] line-clamp-1">{c.bookingGoal}</p>
+                  )}
+                  <span className="text-[9px] font-semibold text-[#708c84]">
+                    {c.mode === 'CAMPUS' ? '📍 Tại trường' : '💻 Online'}
+                    {c.bookingRole === 'MENTEE' && mode === 'mentor-busy' ? ' · Bạn đặt lịch' : ''}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* 7-Day Google Calendar Grid (Fits 100% viewport width, zero horizontal scroll) */}
       <div className="min-w-0 w-full overflow-hidden rounded-2xl border border-[#d2e4de] bg-[#f5f8f7]">
@@ -353,35 +439,78 @@ export const WeeklyCalendarGrid: React.FC<WeeklyCalendarGridProps> = ({
                     const isSelectedByMentee = mode === 'mentee-select' && selectedSlotId === cell.id;
 
                     if (isBooked) {
-                      const shortMentee = cell.menteeName?.split(' ').slice(-2).join(' ') || 'Đã đặt';
+                      const isOwnInSelect = mode === 'mentee-select' && Boolean(cell.isOwnBooking);
+                      const canOpenBooking =
+                        mode === 'mentor-busy' || mode === 'mentee-agenda' || isOwnInSelect;
+                      const isAsMentee =
+                        mode === 'mentee-agenda' || isOwnInSelect || cell.bookingRole === 'MENTEE';
+                      const peerFull = isAsMentee ? cell.mentorName : cell.menteeName;
+                      const rolePrefix = isOwnInSelect
+                        ? 'Lịch của bạn'
+                        : isAsMentee
+                          ? 'Mentor'
+                          : 'Mentee';
+                      const shortPeer = peerFull?.split(' ').slice(-2).join(' ') || 'Đã đặt';
+                      const statusLabel =
+                        cell.bookingStatus === 'PENDING'
+                          ? 'Chờ duyệt'
+                          : cell.bookingStatus === 'COMPLETED'
+                            ? 'Hoàn thành'
+                            : 'Đã xác nhận';
+                      const boxCls =
+                        cell.bookingStatus === 'PENDING'
+                          ? 'bg-amber-50 text-amber-950 border border-amber-300'
+                          : cell.bookingStatus === 'COMPLETED'
+                            ? 'bg-emerald-50 text-emerald-950 border border-emerald-300'
+                            : 'bg-[#0A5C36] text-white shadow-sm border border-[#063B22]';
+                      const isSelected = Boolean(activeBookingId && cell.bookingId === activeBookingId);
+                      const tooltipText = canOpenBooking
+                        ? `${rolePrefix}: ${peerFull || ''} (${cell.startTime}–${cell.endTime} · ${
+                            cell.mode === 'CAMPUS' ? 'Tại trường' : 'Online'
+                          }) — ${statusLabel}${cell.bookingGoal ? `\nMục tiêu: ${cell.bookingGoal}` : ''}`
+                        : 'Khung giờ đã có học viên khác đặt';
+
                       return (
                         <button
                           key={key}
                           type="button"
+                          title={tooltipText}
                           onClick={() =>
-                            mode === 'mentor-busy' && cell.bookingId && onSelectBookedSession?.(cell.bookingId)
+                            canOpenBooking && cell.bookingId && onSelectBookedSession?.(cell.bookingId)
                           }
-                          disabled={mode === 'mentee-select'}
+                          disabled={!canOpenBooking}
                           className={`min-w-0 border-r last:border-r-0 border-[#e3eeea] p-1 text-left transition ${
-                            mode === 'mentor-busy' ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+                            canOpenBooking ? 'cursor-pointer hover:brightness-95' : 'cursor-not-allowed opacity-65'
                           }`}
                         >
-                          <div
-                            className={`h-full min-h-[36px] rounded-lg px-1.5 py-1 text-[10px] font-bold leading-tight flex flex-col justify-center ${
-                              cell.bookingStatus === 'PENDING'
-                                ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                                : 'bg-[#0A5C36] text-white shadow-sm'
-                            }`}
-                          >
-                            <span className="truncate">
-                              {mode === 'mentor-busy' ? shortMentee : 'Đã kín'}
-                            </span>
-                            {mode === 'mentor-busy' && (
-                              <span className="hidden sm:block text-[9px] opacity-85 truncate">
-                                {cell.bookingStatus === 'PENDING' ? 'Chờ duyệt' : 'Đã hẹn'}
-                              </span>
-                            )}
-                          </div>
+                          {canOpenBooking ? (
+                            <div
+                              className={`h-full min-h-[54px] rounded-lg px-1.5 py-1 text-[10px] leading-snug flex flex-col justify-between gap-0.5 ${boxCls} ${
+                                isSelected ? 'ring-2 ring-[#FF69B4] ring-offset-1' : ''
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1 min-w-0">
+                                <span className="font-extrabold truncate">
+                                  {isOwnInSelect ? '★ Lịch của bạn' : `${rolePrefix}: ${shortPeer}`}
+                                </span>
+                              </div>
+                              {cell.bookingGoal && (
+                                <span className="hidden sm:block text-[9px] opacity-90 line-clamp-2 font-medium">
+                                  {cell.bookingGoal}
+                                </span>
+                              )}
+                              <div className="flex items-center justify-between gap-1 text-[8.5px] font-bold opacity-85">
+                                <span className="truncate">{statusLabel}</span>
+                                <span className="hidden md:inline shrink-0">
+                                  {cell.mode === 'CAMPUS' ? 'Trường' : 'Online'}
+                                </span>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="h-full min-h-[42px] rounded-lg bg-slate-100 border border-slate-200 px-1.5 py-1 text-[10px] font-bold text-slate-500 flex items-center justify-center">
+                              <span className="truncate">Đã kín</span>
+                            </div>
+                          )}
                         </button>
                       );
                     }
@@ -393,6 +522,17 @@ export const WeeklyCalendarGrid: React.FC<WeeklyCalendarGridProps> = ({
                           className="min-h-[42px] border-r last:border-r-0 border-[#e3eeea] bg-slate-100/75 flex items-center justify-center text-[10px] text-slate-300"
                         >
                           —
+                        </div>
+                      );
+                    }
+
+                    if (mode === 'mentee-agenda') {
+                      return (
+                        <div
+                          key={key}
+                          className="min-h-[42px] border-r last:border-r-0 border-[#e3eeea] bg-white/80 flex items-center justify-center text-[10px] text-slate-300"
+                        >
+                          ·
                         </div>
                       );
                     }

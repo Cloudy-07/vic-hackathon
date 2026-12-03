@@ -23,6 +23,7 @@ export interface CalendarCellSlot {
   key: string; // YYYY-MM-DD|HH:mm
   mentorId: string;
   mentorName: string;
+  mentorStudentId?: string;
   date: string; // YYYY-MM-DD
   dayOfWeek: number; // 1 = Mon .. 7 = Sun
   startTime: string;
@@ -31,8 +32,12 @@ export interface CalendarCellSlot {
   mode: 'ONLINE' | 'CAMPUS';
   state: 'AVAILABLE' | 'BUSY' | 'BOOKED' | 'PAST';
   bookingId?: string;
-  bookingStatus?: 'PENDING' | 'CONFIRMED';
+  bookingStatus?: 'PENDING' | 'CONFIRMED' | 'COMPLETED';
+  bookingGoal?: string;
+  bookingRole?: 'MENTOR' | 'MENTEE';
+  isOwnBooking?: boolean;
   menteeName?: string;
+  menteeStudentId?: string;
 }
 
 function formatLocalDate(d: Date): string {
@@ -181,7 +186,11 @@ export function buildMentorWeeklySchedule(
   mentor: UserDoc,
   mentorBookings: BookingDoc[],
   weekOffset = 0,
-  now = new Date()
+  now = new Date(),
+  options?: {
+    viewerUserId?: string;
+    ownAsMenteeBookings?: BookingDoc[];
+  }
 ): {
   weekOffset: number;
   weekStart: string;
@@ -196,11 +205,29 @@ export function buildMentorWeeklySchedule(
   const days = getWeekDates(weekOffset, now);
   const busySet = resolveMentorBusySet(mentor, days);
   const preferredMode = mentor.preferredMode || 'ONLINE';
+  const viewerUserId = options?.viewerUserId;
+  const isMentorSelfView = viewerUserId === mentor.id;
 
-  const activeBookingByKey = new Map<string, BookingDoc>();
+  const activeBookingByKey = new Map<string, { booking: BookingDoc; role: 'MENTOR' | 'MENTEE' }>();
   for (const b of mentorBookings) {
     if (b.status === 'PENDING' || b.status === 'CONFIRMED') {
-      activeBookingByKey.set(`${b.date}|${b.startTime}`, b);
+      activeBookingByKey.set(`${b.date}|${b.startTime}`, { booking: b, role: 'MENTOR' });
+    } else if (b.status === 'COMPLETED' && !activeBookingByKey.has(`${b.date}|${b.startTime}`)) {
+      activeBookingByKey.set(`${b.date}|${b.startTime}`, { booking: b, role: 'MENTOR' });
+    }
+  }
+
+  // When a Mentor views their own calendar, also overlay appointments they booked as a Mentee
+  if (isMentorSelfView && options?.ownAsMenteeBookings?.length) {
+    for (const b of options.ownAsMenteeBookings) {
+      const key = `${b.date}|${b.startTime}`;
+      if (b.status === 'PENDING' || b.status === 'CONFIRMED') {
+        if (!activeBookingByKey.has(key)) {
+          activeBookingByKey.set(key, { booking: b, role: 'MENTEE' });
+        }
+      } else if (b.status === 'COMPLETED' && !activeBookingByKey.has(key)) {
+        activeBookingByKey.set(key, { booking: b, role: 'MENTEE' });
+      }
     }
   }
 
@@ -218,7 +245,8 @@ export function buildMentorWeeklySchedule(
       const blockMinutes = sh * 60 + sm;
 
       const isPast = day.date < todayStr || (day.date === todayStr && blockMinutes <= nowMinutes + 15);
-      const activeBooking = activeBookingByKey.get(key);
+      const entry = activeBookingByKey.get(key);
+      const activeBooking = entry?.booking;
       const isBusy = busySet.has(key);
 
       let state: CalendarCellSlot['state'] = 'AVAILABLE';
@@ -230,11 +258,20 @@ export function buildMentorWeeklySchedule(
         state = 'BUSY';
       }
 
+      const isOwnBooking = Boolean(
+        activeBooking &&
+          viewerUserId &&
+          (activeBooking.menteeId === viewerUserId || activeBooking.mentorId === viewerUserId)
+      );
+      // Expose full booking details when viewing own calendar OR when a Mentee views their own booking on a Mentor's schedule
+      const canSeeDetails = !viewerUserId || isOwnBooking;
+
       cells.push({
         id,
         key,
-        mentorId: mentor.id,
-        mentorName: mentor.fullName,
+        mentorId: activeBooking?.mentorId || mentor.id,
+        mentorName: activeBooking?.mentorName || mentor.fullName,
+        mentorStudentId: activeBooking?.mentorStudentId || mentor.studentId,
         date: day.date,
         dayOfWeek: day.dayOfWeek,
         startTime: block.startTime,
@@ -244,9 +281,13 @@ export function buildMentorWeeklySchedule(
         state,
         ...(activeBooking
           ? {
-              bookingId: activeBooking.id,
-              bookingStatus: activeBooking.status as 'PENDING' | 'CONFIRMED',
-              menteeName: activeBooking.menteeName,
+              bookingId: canSeeDetails ? activeBooking.id : undefined,
+              bookingStatus: activeBooking.status as 'PENDING' | 'CONFIRMED' | 'COMPLETED',
+              bookingGoal: canSeeDetails ? activeBooking.goal : undefined,
+              bookingRole: entry?.role,
+              isOwnBooking,
+              menteeName: canSeeDetails ? activeBooking.menteeName : undefined,
+              menteeStudentId: canSeeDetails ? activeBooking.menteeStudentId : undefined,
             }
           : {}),
       });
@@ -281,5 +322,87 @@ export function buildMentorWeeklySchedule(
     cells,
     availableSlots,
     busyKeys: Array.from(busySet),
+  };
+}
+
+/**
+ * Builds a synchronized 7-day Google Calendar agenda for a Mentee
+ * displaying all PENDING, CONFIRMED, and COMPLETED bookings across all Mentors.
+ */
+export function buildMenteeWeeklyAgenda(
+  menteeBookings: BookingDoc[],
+  weekOffset = 0,
+  now = new Date()
+): {
+  weekOffset: number;
+  weekStart: string;
+  weekEnd: string;
+  preferredMode: 'ONLINE' | 'CAMPUS';
+  days: Array<{ date: string; dayOfWeek: number }>;
+  timeBlocks: TimeBlockDef[];
+  cells: CalendarCellSlot[];
+  availableSlots: AvailabilitySlotDoc[];
+  busyKeys: string[];
+} {
+  const days = getWeekDates(weekOffset, now);
+  const bookingByKey = new Map<string, BookingDoc>();
+  for (const b of menteeBookings) {
+    if (b.status === 'PENDING' || b.status === 'CONFIRMED') {
+      bookingByKey.set(`${b.date}|${b.startTime}`, b);
+    } else if (b.status === 'COMPLETED' && !bookingByKey.has(`${b.date}|${b.startTime}`)) {
+      bookingByKey.set(`${b.date}|${b.startTime}`, b);
+    }
+  }
+
+  const todayStr = formatLocalDate(now);
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const cells: CalendarCellSlot[] = [];
+
+  for (const day of days) {
+    for (const block of WEEKLY_TIME_BLOCKS) {
+      const key = `${day.date}|${block.startTime}`;
+      const [sh, sm] = block.startTime.split(':').map(Number);
+      const blockMinutes = sh * 60 + sm;
+      const isPast = day.date < todayStr || (day.date === todayStr && blockMinutes <= nowMinutes + 15);
+      const b = bookingByKey.get(key);
+
+      cells.push({
+        id: b?.slotId || `agenda_${day.date}_${block.startTime.replace(':', '')}`,
+        key,
+        mentorId: b?.mentorId || '',
+        mentorName: b?.mentorName || '',
+        mentorStudentId: b?.mentorStudentId,
+        date: day.date,
+        dayOfWeek: day.dayOfWeek,
+        startTime: block.startTime,
+        endTime: block.endTime,
+        period: block.period,
+        mode: b?.mode || 'ONLINE',
+        state: b ? 'BOOKED' : isPast ? 'PAST' : 'AVAILABLE',
+        ...(b
+          ? {
+              bookingId: b.id,
+              bookingStatus: b.status as 'PENDING' | 'CONFIRMED' | 'COMPLETED',
+              bookingGoal: b.goal,
+              bookingRole: 'MENTEE' as const,
+              isOwnBooking: true,
+              menteeName: b.menteeName,
+              menteeStudentId: b.menteeStudentId,
+            }
+          : {}),
+      });
+    }
+  }
+
+  return {
+    weekOffset,
+    weekStart: days[0].date,
+    weekEnd: days[6].date,
+    preferredMode: 'ONLINE',
+    days,
+    timeBlocks: WEEKLY_TIME_BLOCKS,
+    cells,
+    availableSlots: [],
+    busyKeys: [],
   };
 }

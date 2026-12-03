@@ -4,12 +4,15 @@ import { COLLECTIONS, FASTSTORE_PREFIX, STREAM_TOPICS } from '../config/constant
 import { AuthedRequest, requireApprovedMentor, requireAuth, requireSynapseReady } from '../middleware/auth';
 import { recordMentorshipEdge, syncUserGraphNode } from '../services/graph.service';
 import { getSynapseClient, isSynapseStatus } from '../synapse/client';
-import { getOnlineMentors, uploadChatAttachmentToOcs } from '../synapse/helpers';
+import { getOnlineMentorIds, getOnlineMentors, uploadChatAttachmentToOcs } from '../synapse/helpers';
 import { sendAppNotification } from '../synapse/notifications';
 import { publishRealtimeEvent } from '../synapse/realtime';
 import { ChatAttachment, ChatMessageDoc, SosTicketDoc, UserDoc } from '../types/models';
 import { newId } from '../utils/crypto';
 import { getDocOrNull, listAllDocs, saveDoc } from '../utils/documents';
+
+export const SOS_WINDOW_MINUTES = 20;
+export const SOS_WINDOW_MS = SOS_WINDOW_MINUTES * 60 * 1000;
 
 const router = Router();
 const upload = multer({
@@ -19,25 +22,101 @@ const upload = multer({
 
 router.use(requireSynapseReady, requireAuth);
 
-function computeEffectiveStatus(ticket: SosTicketDoc): SosTicketDoc {
+/**
+ * Evaluates time-based SOS transitions:
+ * - OPEN + past 20-min dispatchExpiresAt -> WAITING (lui về hàng chờ tiếp tục đợi)
+ * - CLAIMED + past 20-min session expiresAt -> EXPIRED
+ */
+export function computeEffectiveSosStatus(ticket: SosTicketDoc, nowMs = Date.now()): SosTicketDoc {
+  if (ticket.status === 'OPEN' && ticket.dispatchExpiresAt) {
+    if (nowMs > Date.parse(ticket.dispatchExpiresAt)) {
+      return {
+        ...ticket,
+        status: 'WAITING',
+        returnedToQueueAt: ticket.returnedToQueueAt || ticket.dispatchExpiresAt,
+      };
+    }
+  }
   if (ticket.status === 'CLAIMED' && ticket.expiresAt) {
-    if (Date.now() > Date.parse(ticket.expiresAt)) {
+    if (nowMs > Date.parse(ticket.expiresAt)) {
       return { ...ticket, status: 'EXPIRED' };
     }
   }
   return ticket;
 }
 
-// GET /api/sos — list SOS tickets + online mentors info
+/**
+ * Urgently dispatches SOS notifications prioritizing Online + Matching skill/major Mentors,
+ * then other Online Mentors, then Offline matching Mentors so a Mentor can claim as fast as possible.
+ */
+async function dispatchUrgentSosToMentors(ticket: SosTicketDoc, requesterId: string): Promise<number> {
+  try {
+    const [allUsersWrap, onlineIds] = await Promise.all([
+      listAllDocs<UserDoc>(COLLECTIONS.USERS),
+      getOnlineMentorIds(),
+    ]);
+
+    const approvedMentors = allUsersWrap
+      .map((w) => w.data)
+      .filter((m) => m.approvalStatus === 'APPROVED' && m.id !== requesterId);
+
+    const tagLower = ticket.tag.toLowerCase();
+    const isMatch = (m: UserDoc) =>
+      m.skills.some((s) => tagLower.includes(s.toLowerCase()) || s.toLowerCase().includes(tagLower)) ||
+      m.majorCode === ticket.menteeMajor;
+
+    const prioritized = [...approvedMentors].sort((a, b) => {
+      const scoreA = (onlineIds.has(a.id) ? 4 : 0) + (isMatch(a) ? 2 : 0);
+      const scoreB = (onlineIds.has(b.id) ? 4 : 0) + (isMatch(b) ? 2 : 0);
+      return scoreB - scoreA || (b.sosResolved || 0) - (a.sosResolved || 0);
+    });
+
+    const targets = prioritized.slice(0, 8);
+    const round = ticket.dispatchRound || 1;
+
+    for (const m of targets) {
+      await sendAppNotification({
+        userId: m.id,
+        recipientEmail: m.email,
+        type: 'SOS',
+        title: `🚨 [KHẨN CẤP ${SOS_WINDOW_MINUTES}p · Đợt #${round}] SOS [${ticket.tag}] từ ${ticket.menteeName}`,
+        body: `${ticket.title} — Hệ thống đang điều động khẩn cấp trong ${SOS_WINDOW_MINUTES} phút. Truy cập SOS để tiếp nhận ngay.`,
+        link: `/sos?ticket=${ticket.id}`,
+        idempotencyKey: `sos-urgent:${ticket.id}:r${round}:${m.id}`,
+      });
+    }
+
+    return targets.length;
+  } catch {
+    return 0;
+  }
+}
+
+// GET /api/sos — list SOS tickets (auto-persisting OPEN -> WAITING when 20m dispatch elapses) + online mentors info
 router.get('/', async (req: AuthedRequest, res) => {
   try {
-    const all = (await listAllDocs<SosTicketDoc>(COLLECTIONS.SOS_TICKETS))
-      .map((w) => computeEffectiveStatus(w.data))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const rawDocs = await listAllDocs<SosTicketDoc>(COLLECTIONS.SOS_TICKETS);
+    const all: SosTicketDoc[] = [];
 
-    // Fetch online mentors from Synapse Faststore
+    for (const w of rawDocs) {
+      const effective = computeEffectiveSosStatus(w.data);
+      if (effective.status === 'WAITING' && w.data.status === 'OPEN') {
+        const persisted: SosTicketDoc = {
+          ...effective,
+          updatedAt: new Date().toISOString(),
+        };
+        await saveDoc(COLLECTIONS.SOS_TICKETS, persisted.id, persisted as unknown as Record<string, unknown>).catch(
+          () => {}
+        );
+        all.push(persisted);
+      } else {
+        all.push(effective);
+      }
+    }
+
+    all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
     const onlineMentors = await getOnlineMentors();
-
     const user = req.user!;
     const myTickets = all.filter((t) => t.menteeId === user.id || t.mentorId === user.id);
     const radarTickets = user.isMentor || user.role === 'ADMIN' ? all.slice(0, 30) : myTickets;
@@ -53,7 +132,7 @@ router.get('/', async (req: AuthedRequest, res) => {
   }
 });
 
-// POST /api/sos — Mentee fires an SOS 15-minute urgent request
+// POST /api/sos — Mentee initiates a 20-minute urgent SOS dispatch (falls back to WAITING queue if unclaimed)
 router.post('/', async (req: AuthedRequest, res) => {
   try {
     const user = req.userDoc!;
@@ -69,7 +148,10 @@ router.post('/', async (req: AuthedRequest, res) => {
       return;
     }
 
-    const now = new Date().toISOString();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const dispatchExpiresAt = new Date(nowMs + SOS_WINDOW_MS).toISOString();
+
     const ticket: SosTicketDoc = {
       id: newId('sos'),
       menteeId: user.id,
@@ -80,45 +162,25 @@ router.post('/', async (req: AuthedRequest, res) => {
       title: title || `SOS ${tag}: ${description.slice(0, 55)}`,
       description,
       status: 'OPEN',
+      dispatchWindowMinutes: SOS_WINDOW_MINUTES,
+      dispatchExpiresAt,
+      dispatchRound: 1,
+      dispatchedMentorCount: 0,
+      lastDispatchedAt: now,
       createdAt: now,
       updatedAt: now,
     };
 
+    const dispatchedCount = await dispatchUrgentSosToMentors(ticket, user.id);
+    ticket.dispatchedMentorCount = dispatchedCount;
+
     await saveDoc(COLLECTIONS.SOS_TICKETS, ticket.id, ticket as unknown as Record<string, unknown>);
 
-    // Broadcast realtime signal via SynapseStream to online Mentors + Mentee in one unified event
     await publishRealtimeEvent(STREAM_TOPICS.SOS, 'SOS_CREATED', ticket, {
       key: ticket.id,
       targetMentorsOnly: true,
       includeUserIds: [user.id],
     });
-
-    // Notify approved mentors matching the tag (best-effort)
-    try {
-      const allUsers = (await listAllDocs<UserDoc>(COLLECTIONS.USERS)).map((w) => w.data);
-      const tagLower = tag.toLowerCase();
-      const matchedMentors = allUsers.filter(
-        (m) =>
-          m.approvalStatus === 'APPROVED' &&
-          m.id !== user.id &&
-          (m.skills.some((s) => tagLower.includes(s.toLowerCase()) || s.toLowerCase().includes(tagLower)) ||
-            m.majorCode === user.majorCode)
-      );
-      const targets = (matchedMentors.length > 0 ? matchedMentors : allUsers.filter((m) => m.approvalStatus === 'APPROVED' && m.id !== user.id)).slice(0, 5);
-      for (const m of targets) {
-        await sendAppNotification({
-          userId: m.id,
-          recipientEmail: m.email,
-          type: 'SOS',
-          title: `🚨 Yêu cầu SOS 15p [${tag}] từ ${user.fullName}`,
-          body: `${ticket.title} — Truy cập mục SOS 15p để tiếp nhận phiên hỗ trợ.`,
-          link: '/sos',
-          idempotencyKey: `sos-alert:${ticket.id}:${m.id}`,
-        });
-      }
-    } catch {
-      // non-fatal
-    }
 
     res.status(201).json({ ticket });
   } catch (err) {
@@ -126,7 +188,99 @@ router.post('/', async (req: AuthedRequest, res) => {
   }
 });
 
-// POST /api/sos/:id/claim — Grab-style race-safe SOS Claim using Synapse Faststore Distributed Lock + Base ifVersion
+// POST /api/sos/:id/wait — Step back an OPEN SOS request into WAITING queue to keep waiting for an available Mentor
+router.post('/:id/wait', async (req: AuthedRequest, res) => {
+  try {
+    const wrapped = await getDocOrNull<SosTicketDoc>(COLLECTIONS.SOS_TICKETS, String(req.params.id));
+    if (!wrapped?.data) {
+      res.status(404).json({ error: 'SOS_NOT_FOUND', message: 'Không tìm thấy yêu cầu SOS.' });
+      return;
+    }
+    const ticket = wrapped.data;
+    if (ticket.menteeId !== req.user!.id && req.user!.role !== 'ADMIN') {
+      res.status(403).json({ error: 'FORBIDDEN', message: 'Chỉ Học viên tạo yêu cầu hoặc Quản trị viên mới thao tác được.' });
+      return;
+    }
+    if (ticket.status !== 'OPEN') {
+      res.status(409).json({
+        error: 'INVALID_STATUS',
+        message: 'Chỉ yêu cầu đang trong cửa sổ điều động khẩn cấp (OPEN) mới có thể lui về hàng chờ.',
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const updated: SosTicketDoc = {
+      ...ticket,
+      status: 'WAITING',
+      returnedToQueueAt: now,
+      updatedAt: now,
+    };
+    await saveDoc(COLLECTIONS.SOS_TICKETS, ticket.id, updated as unknown as Record<string, unknown>);
+
+    await publishRealtimeEvent(STREAM_TOPICS.SOS, 'SOS_WAITING', updated, {
+      key: ticket.id,
+      targetMentorsOnly: true,
+      includeUserIds: [ticket.menteeId],
+    });
+
+    res.json({ ticket: updated });
+  } catch (err) {
+    res.status(500).json({ error: 'SOS_WAIT_FAILED', message: (err as Error).message });
+  }
+});
+
+// POST /api/sos/:id/redispatch — Re-trigger a fresh 20-minute urgent dispatch wave from WAITING queue
+router.post('/:id/redispatch', async (req: AuthedRequest, res) => {
+  try {
+    const wrapped = await getDocOrNull<SosTicketDoc>(COLLECTIONS.SOS_TICKETS, String(req.params.id));
+    if (!wrapped?.data) {
+      res.status(404).json({ error: 'SOS_NOT_FOUND', message: 'Không tìm thấy yêu cầu SOS.' });
+      return;
+    }
+    const ticket = computeEffectiveSosStatus(wrapped.data);
+    if (ticket.menteeId !== req.user!.id && req.user!.role !== 'ADMIN') {
+      res.status(403).json({ error: 'FORBIDDEN', message: 'Chỉ Học viên tạo yêu cầu mới có thể điều động lại.' });
+      return;
+    }
+    if (ticket.status !== 'WAITING' && ticket.status !== 'OPEN') {
+      res.status(409).json({
+        error: 'INVALID_STATUS',
+        message: 'Yêu cầu SOS này đã được tiếp nhận hoặc đã đóng.',
+      });
+      return;
+    }
+
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const nextRound = (ticket.dispatchRound || 1) + 1;
+
+    const updated: SosTicketDoc = {
+      ...ticket,
+      status: 'OPEN',
+      dispatchWindowMinutes: SOS_WINDOW_MINUTES,
+      dispatchExpiresAt: new Date(nowMs + SOS_WINDOW_MS).toISOString(),
+      dispatchRound: nextRound,
+      lastDispatchedAt: now,
+      updatedAt: now,
+    };
+
+    updated.dispatchedMentorCount = await dispatchUrgentSosToMentors(updated, ticket.menteeId);
+    await saveDoc(COLLECTIONS.SOS_TICKETS, ticket.id, updated as unknown as Record<string, unknown>);
+
+    await publishRealtimeEvent(STREAM_TOPICS.SOS, 'SOS_REDISPATCHED', updated, {
+      key: ticket.id,
+      targetMentorsOnly: true,
+      includeUserIds: [ticket.menteeId],
+    });
+
+    res.json({ ticket: updated });
+  } catch (err) {
+    res.status(500).json({ error: 'SOS_REDISPATCH_FAILED', message: (err as Error).message });
+  }
+});
+
+// POST /api/sos/:id/claim — Race-safe SOS Claim (supports both OPEN urgent dispatch and WAITING queue)
 router.post('/:id/claim', requireApprovedMentor, async (req: AuthedRequest, res) => {
   const ticketId = String(req.params.id);
   const mentor = req.userDoc!;
@@ -136,7 +290,7 @@ router.post('/:id/claim', requireApprovedMentor, async (req: AuthedRequest, res)
   let lockToken: string | undefined;
 
   try {
-    // Layer 1: Synapse Faststore Distributed Lock (waitMs: 0 -> immediate race winner!)
+    // Layer 1: Synapse Faststore Distributed Lock (waitMs: 0 -> immediate race winner)
     const lock = await synapse.faststore.lockAcquire(lockName, {
       ttlSeconds: 30,
       waitMs: 0,
@@ -158,13 +312,13 @@ router.post('/:id/claim', requireApprovedMentor, async (req: AuthedRequest, res)
       return;
     }
 
-    const current = wrapped.data;
+    const current = computeEffectiveSosStatus(wrapped.data);
     if (current.menteeId === mentor.id) {
       res.status(400).json({ error: 'SELF_CLAIM', message: 'Bạn không thể tự tiếp nhận yêu cầu SOS do chính mình tạo.' });
       return;
     }
 
-    if (current.status !== 'OPEN') {
+    if (current.status !== 'OPEN' && current.status !== 'WAITING') {
       res.status(409).json({
         error: 'ALREADY_CLAIMED',
         message: `Yêu cầu SOS này đã được tiếp nhận bởi ${current.mentorName || 'Cố vấn khác'}.`,
@@ -175,7 +329,7 @@ router.post('/:id/claim', requireApprovedMentor, async (req: AuthedRequest, res)
 
     const nowMs = Date.now();
     const claimedAt = new Date(nowMs).toISOString();
-    const expiresAt = new Date(nowMs + 15 * 60 * 1000).toISOString(); // Exact 15-minute countdown
+    const expiresAt = new Date(nowMs + SOS_WINDOW_MS).toISOString(); // Exact 20-minute live session
 
     const updated: SosTicketDoc = {
       ...current,
@@ -207,7 +361,6 @@ router.post('/:id/claim', requireApprovedMentor, async (req: AuthedRequest, res)
       throw err;
     }
 
-    // Create initial system message in SOS 15-minute chat room
     const sysMsg: ChatMessageDoc = {
       id: newId('msg'),
       roomType: 'SOS',
@@ -215,12 +368,11 @@ router.post('/:id/claim', requireApprovedMentor, async (req: AuthedRequest, res)
       senderId: 'system',
       senderName: 'Unimentor SOS',
       senderRole: 'SYSTEM',
-      content: `⚡ Cố vấn ${mentor.fullName} (${mentor.studentId}) đã tiếp nhận phiên hỗ trợ SOS! Phòng trao đổi 15 phút đã mở — vui lòng gửi thông báo lỗi hoặc hình ảnh liên quan để được hỗ trợ ngay.`,
+      content: `⚡ Cố vấn ${mentor.fullName} (${mentor.studentId}) đã tiếp nhận phiên hỗ trợ SOS! Phòng trao đổi ${SOS_WINDOW_MINUTES} phút đã mở — vui lòng gửi thông báo lỗi hoặc tài liệu PDF/hình ảnh liên quan để được hướng dẫn ngay.`,
       createdAt: claimedAt,
     };
     await saveDoc(COLLECTIONS.CHAT_MESSAGES, sysMsg.id, sysMsg as unknown as Record<string, unknown>);
 
-    // Broadcast SOS_CLAIMED to ALL mentors & to the Mentee
     await publishRealtimeEvent(STREAM_TOPICS.SOS, 'SOS_CLAIMED', updated, {
       key: ticketId,
       targetMentorsOnly: true,
@@ -235,7 +387,7 @@ router.post('/:id/claim', requireApprovedMentor, async (req: AuthedRequest, res)
       userId: current.menteeId,
       type: 'SOS',
       title: `⚡ Cố vấn ${mentor.fullName} đã tiếp nhận phiên SOS của bạn`,
-      body: `Phòng trao đổi đếm ngược 15 phút đã mở cho lĩnh vực [${current.tag}]. Vào trao đổi ngay.`,
+      body: `Phòng trao đổi đếm ngược ${SOS_WINDOW_MINUTES} phút đã mở cho lĩnh vực [${current.tag}]. Vào trao đổi ngay.`,
       link: `/sos?ticket=${ticketId}`,
       idempotencyKey: `sos-claimed:${ticketId}`,
     });
@@ -274,7 +426,6 @@ router.post('/:id/resolve', async (req: AuthedRequest, res) => {
     };
     await saveDoc(COLLECTIONS.SOS_TICKETS, ticket.id, updated as unknown as Record<string, unknown>);
 
-    // Update mentor stats & SynapseBase Knowledge Graph edge if claimed
     if (ticket.mentorId) {
       const [mentorWrap, menteeWrap] = await Promise.all([
         getDocOrNull<UserDoc>(COLLECTIONS.USERS, ticket.mentorId),
@@ -305,7 +456,7 @@ router.post('/:id/resolve', async (req: AuthedRequest, res) => {
   }
 });
 
-// GET /api/sos/:id/messages — Load SOS 15-min room messages
+// GET /api/sos/:id/messages — Load SOS room messages
 router.get('/:id/messages', async (req: AuthedRequest, res) => {
   try {
     const wrapped = await getDocOrNull<SosTicketDoc>(COLLECTIONS.SOS_TICKETS, String(req.params.id));
@@ -313,9 +464,12 @@ router.get('/:id/messages', async (req: AuthedRequest, res) => {
       res.status(404).json({ error: 'SOS_NOT_FOUND', message: 'Không tìm thấy phòng SOS.' });
       return;
     }
-    const ticket = computeEffectiveStatus(wrapped.data);
+    const ticket = computeEffectiveSosStatus(wrapped.data);
     if (ticket.menteeId !== req.user!.id && ticket.mentorId !== req.user!.id && req.user!.role !== 'ADMIN') {
-      res.status(403).json({ error: 'FORBIDDEN', message: 'Chỉ Mentee và Cố vấn tiếp nhận phiên mới có quyền truy cập phòng trao đổi này.' });
+      res.status(403).json({
+        error: 'FORBIDDEN',
+        message: 'Chỉ Mentee và Cố vấn tiếp nhận phiên mới có quyền truy cập phòng trao đổi này.',
+      });
       return;
     }
 
@@ -330,7 +484,7 @@ router.get('/:id/messages', async (req: AuthedRequest, res) => {
   }
 });
 
-// POST /api/sos/:id/messages — Send message (+ optional 1 image/file via SynapseOCS) in SOS 15-min chat
+// POST /api/sos/:id/messages — Send message (+ optional attachment via SynapseOCS) in SOS 20-min chat
 router.post('/:id/messages', upload.single('attachment'), async (req: AuthedRequest, res) => {
   try {
     const wrapped = await getDocOrNull<SosTicketDoc>(COLLECTIONS.SOS_TICKETS, String(req.params.id));
@@ -339,11 +493,14 @@ router.post('/:id/messages', upload.single('attachment'), async (req: AuthedRequ
       return;
     }
 
-    const ticket = computeEffectiveStatus(wrapped.data);
+    const ticket = computeEffectiveSosStatus(wrapped.data);
     if (ticket.status !== 'CLAIMED') {
       res.status(400).json({
         error: 'ROOM_CLOSED',
-        message: ticket.status === 'EXPIRED' ? 'Phiên SOS 15 phút đã hết giờ.' : 'Phòng SOS chưa mở hoặc đã kết thúc.',
+        message:
+          ticket.status === 'EXPIRED'
+            ? `Phiên SOS ${SOS_WINDOW_MINUTES} phút đã hết giờ.`
+            : 'Phòng SOS chưa có Cố vấn tiếp nhận hoặc đã kết thúc.',
       });
       return;
     }

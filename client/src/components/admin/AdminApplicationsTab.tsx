@@ -143,7 +143,11 @@ export const AdminApplicationsTab: React.FC<Props> = ({
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#d2e4de] px-2.5 py-1 text-[11px] font-semibold text-[#0A5C36] hover:border-[#0A5C36]"
                         >
-                          <FileText className="h-3 w-3" /> {f.fileName}
+                          <FileText className="h-3 w-3 text-rose-600" />
+                          <span className="rounded bg-rose-100 px-1 py-0.2 text-[9px] font-extrabold text-rose-700">
+                            PDF
+                          </span>
+                          {f.fileName}
                         </a>
                       ))}
                     </div>

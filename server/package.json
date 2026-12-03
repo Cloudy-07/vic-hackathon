@@ -7,6 +7,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "seed": "tsx src/scripts/seed.ts",
+    "docs:pdf": "tsx src/scripts/export-docs-pdf.ts",
     "test": "tsx --test --test-concurrency=1 tests/unit.test.ts tests/synapse.integration.test.ts tests/api.e2e.test.ts",
     "test:unit": "tsx --test tests/unit.test.ts",
     "test:synapse": "tsx --test tests/synapse.integration.test.ts",
@@ -19,6 +20,7 @@
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.2",
     "multer": "^1.4.5-lts.1",
+    "pdfkit": "^0.21.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {
@@ -27,6 +29,7 @@
     "@types/jsonwebtoken": "^9.0.9",
     "@types/multer": "^1.4.12",
     "@types/node": "^22.13.4",
+    "@types/pdfkit": "^0.17.7",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3"
   }

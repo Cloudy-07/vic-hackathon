@@ -173,7 +173,10 @@ export const AdminContentTab: React.FC<Props> = ({
                       rel="noreferrer"
                       className="inline-flex items-center gap-1.5 rounded-xl border border-[#d2e4de] bg-white px-3 py-1.5 text-xs font-bold text-[#0A5C36] hover:border-[#0A5C36] transition"
                     >
-                      <FileText className="h-3.5 w-3.5" />
+                      <FileText className="h-3.5 w-3.5 text-rose-600" />
+                      <span className="rounded bg-rose-100 px-1.5 py-0.2 text-[9px] font-extrabold text-rose-700">
+                        PDF
+                      </span>
                       {item.fileName} {item.fileSize ? `(${item.fileSize})` : ''}
                       <Download className="h-3.5 w-3.5 ml-1" />
                     </a>

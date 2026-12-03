@@ -114,6 +114,7 @@ export interface CalendarCellSlot {
   key: string;
   mentorId: string;
   mentorName: string;
+  mentorStudentId?: string;
   date: string;
   dayOfWeek: number;
   startTime: string;
@@ -122,8 +123,12 @@ export interface CalendarCellSlot {
   mode: 'ONLINE' | 'CAMPUS';
   state: 'AVAILABLE' | 'BUSY' | 'BOOKED' | 'PAST';
   bookingId?: string;
-  bookingStatus?: 'PENDING' | 'CONFIRMED';
+  bookingStatus?: 'PENDING' | 'CONFIRMED' | 'COMPLETED';
+  bookingGoal?: string;
+  bookingRole?: 'MENTOR' | 'MENTEE';
+  isOwnBooking?: boolean;
   menteeName?: string;
+  menteeStudentId?: string;
 }
 
 export interface WeeklySchedule {
@@ -172,7 +177,13 @@ export interface SosTicket {
   tag: string;
   title: string;
   description: string;
-  status: 'OPEN' | 'CLAIMED' | 'RESOLVED' | 'EXPIRED';
+  status: 'OPEN' | 'WAITING' | 'CLAIMED' | 'RESOLVED' | 'EXPIRED';
+  dispatchWindowMinutes?: number;
+  dispatchExpiresAt?: string;
+  dispatchRound?: number;
+  dispatchedMentorCount?: number;
+  lastDispatchedAt?: string;
+  returnedToQueueAt?: string;
   mentorId?: string;
   mentorName?: string;
   mentorStudentId?: string;

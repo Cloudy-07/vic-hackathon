@@ -17,7 +17,7 @@ import {
   UserDoc,
   toPublicUser,
 } from '../types/models';
-import { newId } from '../utils/crypto';
+import { newId, verifySessionToken } from '../utils/crypto';
 import { extractTextFromUpload, getDocOrNull, listAllDocs, saveDoc } from '../utils/documents';
 
 const router = Router();
@@ -204,6 +204,15 @@ router.post('/apply', requireAuth, upload.single('knowledgeFile'), async (req: A
     let extractedFileText = '';
 
     if (req.file) {
+      const isPdf =
+        req.file.originalname.toLowerCase().endsWith('.pdf') || req.file.mimetype === 'application/pdf';
+      if (!isPdf) {
+        res.status(400).json({
+          error: 'INVALID_FILE_FORMAT',
+          message: 'Tài liệu CV / ghi chú học tập đính kèm phải đúng định dạng chuẩn PDF (.pdf).',
+        });
+        return;
+      }
       const uploaded = await uploadMentorFileToOcs(user.id, req.file);
       cvFiles.push(uploaded);
       extractedFileText = extractTextFromUpload(req.file.buffer, req.file.originalname, uploaded.contentType);
@@ -221,7 +230,7 @@ router.post('/apply', requireAuth, upload.single('knowledgeFile'), async (req: A
       res.status(400).json({
         error: 'KNOWLEDGE_REQUIRED',
         message:
-          'Vui lòng nhập ghi chú học tập/FAQ hoặc tải lên tệp CV/tài liệu (.txt, .md, .pdf) để huấn luyện Mentor AI Twin 24/7.',
+          'Vui lòng nhập ghi chú học tập/FAQ hoặc tải lên tệp CV/tài liệu chuẩn định dạng PDF (.pdf) để huấn luyện Mentor AI Twin 24/7.',
       });
       return;
     }
@@ -305,37 +314,56 @@ router.post('/apply', requireAuth, upload.single('knowledgeFile'), async (req: A
   }
 });
 
+function getOptionalViewerId(req: AuthedRequest): string | undefined {
+  const header = req.headers.authorization || '';
+  const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!bearer) return undefined;
+  return verifySessionToken(bearer)?.sub;
+}
+
 // GET /api/mentors/:id/schedule?weekOffset=0 — Mentor's weekly availability derived from Google Calendar busy blocks
-router.get('/:id/schedule', async (req, res) => {
+router.get('/:id/schedule', async (req: AuthedRequest, res) => {
   try {
     const weekOffset = Math.max(0, Math.min(8, Number(req.query.weekOffset || 0) || 0));
-    const wrapped = await getDocOrNull<UserDoc>(COLLECTIONS.USERS, req.params.id);
+    const wrapped = await getDocOrNull<UserDoc>(COLLECTIONS.USERS, String(req.params.id));
     if (!wrapped?.data || wrapped.data.approvalStatus !== 'APPROVED') {
       res.status(404).json({ error: 'MENTOR_NOT_FOUND', message: 'Không tìm thấy hồ sơ Mentor này.' });
       return;
     }
     const mentor = wrapped.data;
-    const mentorBookings = (await listAllDocs<BookingDoc>(COLLECTIONS.BOOKINGS))
-      .map((w) => w.data)
-      .filter((b) => b.mentorId === mentor.id);
+    const viewerUserId = getOptionalViewerId(req);
+    const allBookings = (await listAllDocs<BookingDoc>(COLLECTIONS.BOOKINGS)).map((w) => w.data);
+    const mentorBookings = allBookings.filter((b) => b.mentorId === mentor.id);
+    const ownAsMenteeBookings =
+      viewerUserId === mentor.id ? allBookings.filter((b) => b.menteeId === mentor.id) : undefined;
 
-    const schedule = buildMentorWeeklySchedule(mentor, mentorBookings, weekOffset);
-    res.json({ schedule });
+    const schedule = buildMentorWeeklySchedule(mentor, mentorBookings, weekOffset, new Date(), {
+      viewerUserId,
+      ownAsMenteeBookings,
+    });
+    const myBookingsWithMentor = viewerUserId
+      ? mentorBookings
+          .filter((b) => b.menteeId === viewerUserId && b.status !== 'REJECTED')
+          .sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`))
+      : [];
+
+    res.json({ schedule, myBookingsWithMentor });
   } catch (err) {
     res.status(500).json({ error: 'GET_MENTOR_SCHEDULE_FAILED', message: (err as Error).message });
   }
 });
 
 // GET /api/mentors/:id — Mentor full detail + weekly schedule + available slots + reviews + knowledge chunks count
-router.get('/:id', async (req, res) => {
+router.get('/:id', async (req: AuthedRequest, res) => {
   try {
-    const wrapped = await getDocOrNull<UserDoc>(COLLECTIONS.USERS, req.params.id);
+    const wrapped = await getDocOrNull<UserDoc>(COLLECTIONS.USERS, String(req.params.id));
     if (!wrapped?.data || wrapped.data.approvalStatus !== 'APPROVED') {
       res.status(404).json({ error: 'MENTOR_NOT_FOUND', message: 'Không tìm thấy hồ sơ Mentor này.' });
       return;
     }
 
     const mentor = wrapped.data;
+    const viewerUserId = getOptionalViewerId(req);
     const weekOffset = Math.max(0, Math.min(8, Number(req.query.weekOffset || 0) || 0));
     const isOnline = await isMentorOnline(mentor.id);
 
@@ -345,11 +373,26 @@ router.get('/:id', async (req, res) => {
       listAllDocs<KnowledgeChunkDoc>(COLLECTIONS.KNOWLEDGE_CHUNKS),
     ]);
 
-    const mentorBookings = allBookings.map((w) => w.data).filter((b) => b.mentorId === mentor.id);
-    const weeklySchedule = buildMentorWeeklySchedule(mentor, mentorBookings, weekOffset);
+    const bookingDocs = allBookings.map((w) => w.data);
+    const mentorBookings = bookingDocs.filter((b) => b.mentorId === mentor.id);
+    const ownAsMenteeBookings =
+      viewerUserId === mentor.id ? bookingDocs.filter((b) => b.menteeId === mentor.id) : undefined;
+
+    const weeklySchedule = buildMentorWeeklySchedule(mentor, mentorBookings, weekOffset, new Date(), {
+      viewerUserId,
+      ownAsMenteeBookings,
+    });
     // If current week has few remaining slots (e.g. Sunday evening), automatically include next week's available slots too
-    const nextWeekSchedule = buildMentorWeeklySchedule(mentor, mentorBookings, weekOffset + 1);
+    const nextWeekSchedule = buildMentorWeeklySchedule(mentor, mentorBookings, weekOffset + 1, new Date(), {
+      viewerUserId,
+      ownAsMenteeBookings,
+    });
     const slots = [...weeklySchedule.availableSlots, ...nextWeekSchedule.availableSlots];
+    const myBookingsWithMentor = viewerUserId
+      ? mentorBookings
+          .filter((b) => b.menteeId === viewerUserId && b.status !== 'REJECTED')
+          .sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`))
+      : [];
 
     const reviews = allReviews
       .map((w) => w.data)
@@ -363,6 +406,7 @@ router.get('/:id', async (req, res) => {
       mentor: toPublicUser(mentor, isOnline),
       weeklySchedule,
       slots,
+      myBookingsWithMentor,
       reviews,
       aiTwinMeta: {
         chunksCount: mentorChunks.length,

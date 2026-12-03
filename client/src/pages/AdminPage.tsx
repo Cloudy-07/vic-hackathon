@@ -50,7 +50,7 @@ const TAB_META: Record<AdminTab, { title: string; subtitle: string }> = {
   },
   sessions: {
     title: 'Giám sát Lịch hẹn & Phiên SOS',
-    subtitle: 'Theo dõi lịch cố vấn 1–1 và các phiên hỗ trợ khẩn cấp 15 phút trên toàn hệ thống.',
+    subtitle: 'Theo dõi lịch cố vấn 1–1 và các phiên điều động hỗ trợ khẩn cấp 20 phút trên toàn hệ thống.',
   },
 };
 
