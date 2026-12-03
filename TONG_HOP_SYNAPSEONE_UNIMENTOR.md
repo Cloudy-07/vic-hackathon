@@ -50,15 +50,15 @@ flowchart TB
   - `client.iam.verify()` → `GET /v1/auth/verify`
   - `client.iam.loginWithPassword(...)` / `client.iam.login(...)` (hỗ trợ cả chế độ `X-API-Key` lẫn đăng nhập tài khoản IAM)
 - **Vị trí trong mã nguồn:**
-  - [server/src/synapse/client.ts](file:///d:/VIC%20hackathon/server/src/synapse/client.ts): khởi tạo Singleton `SynapseOneClient`, xác thực một lần và lưu trạng thái `verifiedPrincipal`.
-  - [server/src/routes/system.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/system.routes.ts): API `GET /api/system/status` trả trạng thái trực tiếp 13 upstream cho modal **Hạ tầng SynapseOne** trên giao diện.
+  - [backend/src/synapse/client.ts](backend/src/synapse/client.ts): khởi tạo Singleton `SynapseOneClient`, xác thực một lần và lưu trạng thái `verifiedPrincipal`.
+  - [backend/src/routes/system.routes.ts](backend/src/routes/system.routes.ts): API `GET /api/system/status` trả trạng thái trực tiếp 13 upstream cho modal **Hạ tầng SynapseOne** trên giao diện.
 - **Điểm cần nhớ khi thuyết trình:** Khóa `SYNAPSEONE_API_KEY` được bảo vệ hoàn toàn ở tầng server (`.env`), trình duyệt không bao giờ chạm trực tiếp vào khóa hạ tầng.
 
 ---
 
 ### Dịch vụ 2: SynapseBase — Document Store (kèm `ifVersion`)
 - **Bản chất (so sánh thực tế):** Giống **MongoDB / Firestore** lưu tài liệu JSON theo collection, nhưng có thêm **Optimistic Concurrency Control (`ifVersion`)** để chống ghi đè đồng thời.
-- **13 Collections đang dùng** (khai báo trong [constants.ts](file:///d:/VIC%20hackathon/server/src/config/constants.ts) và tự khởi tạo trong [bootstrap.ts](file:///d:/VIC%20hackathon/server/src/synapse/bootstrap.ts)):
+- **13 Collections đang dùng** (khai báo trong [constants.ts](backend/src/config/constants.ts) và tự khởi tạo trong [bootstrap.ts](backend/src/synapse/bootstrap.ts)):
   1. `unimentor_users` — tài khoản sinh viên, Cố vấn, Quản trị viên, lịch bận tuần, vector hồ sơ `mentorEmbedding`
   2. `unimentor_mentor_applications` — đơn đăng ký làm Cố vấn
   3. `unimentor_knowledge_chunks` — từng đoạn tri thức CV/ghi chú kèm vector `embedding` cho AI Twin
@@ -78,19 +78,19 @@ flowchart TB
   - `base.listDocuments(col, { limit, offset })`
   - `base.setDocument(col, id, { data, ifVersion })` → nếu phiên bản cũ, SynapseBase trả **HTTP `409 Conflict`**!
   - `base.deleteDocument(col, id)`
-- **Vị trí trong mã nguồn:** [server/src/utils/documents.ts](file:///d:/VIC%20hackathon/server/src/utils/documents.ts) (tích hợp sẵn `withRateLimitRetry` tự chờ và thử lại khi chạm giới hạn `429`).
+- **Vị trí trong mã nguồn:** [backend/src/utils/documents.ts](backend/src/utils/documents.ts) (tích hợp sẵn `withRateLimitRetry` tự chờ và thử lại khi chạm giới hạn `429`).
 
 ---
 
 ### Dịch vụ 3: SynapseBase — Vector Search
 - **Bản chất (so sánh thực tế):** Giống **Pinecone / pgvector** tích hợp sẵn ngay trong SynapseBase, cho phép tìm kiếm tài liệu gần nhất theo **khoảng cách Cosine** của vector ngữ nghĩa.
-- **Cách Unimentor khai báo Vector Mapping** trong [bootstrap.ts](file:///d:/VIC%20hackathon/server/src/synapse/bootstrap.ts):
+- **Cách Unimentor khai báo Vector Mapping** trong [bootstrap.ts](backend/src/synapse/bootstrap.ts):
   - `unimentor_users`: trường `mentorEmbedding` (`type: 'vector', metric: 'cosine'`)
   - `unimentor_knowledge_chunks`: trường `embedding` (`type: 'vector', metric: 'cosine'`)
 - **SDK & Endpoint đã dùng:**
   - `base.vectorSearch(COLLECTIONS.USERS, { vector, field: 'mentorEmbedding', limit: 8, metric: 'cosine' })` → tìm Cố vấn gần nhất theo hồ sơ cho **AI Matching**.
   - `base.vectorSearch(COLLECTIONS.KNOWLEDGE_CHUNKS, { vector, field: 'embedding', where: { mentorId }, limit: 4, metric: 'cosine' })` → tìm đúng 4 đoạn CV/ghi chú liên quan nhất **chỉ của riêng Cố vấn đó** cho **Mentor AI Twin 24/7**.
-- **Vị trí trong mã nguồn:** [server/src/services/ai.service.ts](file:///d:/VIC%20hackathon/server/src/services/ai.service.ts) (`matchTopMentors`, `chatWithMentorTwin`).
+- **Vị trí trong mã nguồn:** [backend/src/services/ai.service.ts](backend/src/services/ai.service.ts) (`matchTopMentors`, `chatWithMentorTwin`).
 
 ---
 
@@ -101,7 +101,7 @@ flowchart TB
   - `base.graphUpsertEdges('unimentor_graph', [{ from: mentorId, to: menteeId, type: 'MENTORED', properties }])` → `/v1/base/collections/unimentor_graph/graph/edges`
   - `base.graphQuery('unimentor_graph', { start, depth: 5, edgeTypes: ['MENTORED'], limit: 500 })` → `/v1/base/collections/unimentor_graph/graph/query`
   - `base.graphStats('unimentor_graph')` → `/v1/base/collections/unimentor_graph/graph/stats`
-- **Vị trí trong mã nguồn:** [server/src/services/graph.service.ts](file:///d:/VIC%20hackathon/server/src/services/graph.service.ts) và [server/src/routes/graph.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/graph.routes.ts).
+- **Vị trí trong mã nguồn:** [backend/src/services/graph.service.ts](backend/src/services/graph.service.ts) và [backend/src/routes/graph.routes.ts](backend/src/routes/graph.routes.ts).
 - **Cách tính thế hệ lan tỏa (`F0 → F1 → F2 → F3`):** Từ các nút và cạnh lấy bằng `graphQuery`, thuật toán **BFS** đánh dấu các Cố vấn gốc (có bậc vào `inDegree === 0`) là `F0`, người được `F0` hướng dẫn là `F1`, khi `F1` trở thành Cố vấn hướng dẫn thế hệ mới sẽ sinh `F2`, `F3`...
 
 ---
@@ -109,12 +109,12 @@ flowchart TB
 ### Dịch vụ 5: Synapse Faststore (KV + TTL + Distributed Lock)
 - **Bản chất (so sánh thực tế):** Giống **Redis** hiệu năng cao hỗ trợ khóa hết hạn tự động (TTL) và **Khóa phân tán (Distributed Lock)**.
 - **4 ứng dụng thực tế cực đắt giá trong Unimentor:**
-  1. **Quản lý phiên đăng nhập & thu hồi tức thì (`unimentor:session:<jti>`, TTL `86400s`):** Khi sinh viên đăng nhập, backend lưu `jti` vào Faststore. Mỗi request đều kiểm tra `faststore.exists(...)`. Khi bấm **Đăng xuất**, key bị xóa ngay → JWT cũ lập tức mất hiệu lực (`401 SESSION_EXPIRED`) dù chưa hết hạn 24h! ([auth.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/auth.routes.ts), [middleware/auth.ts](file:///d:/VIC%20hackathon/server/src/middleware/auth.ts)).
-  2. **Trạng thái Cố vấn trực tuyến SOS (`unimentor:presence:mentor:<userId>`, TTL `180s`):** Trình duyệt gửi heartbeat mỗi 90s; nếu Cố vấn tắt máy hoặc mất mạng, key tự hết hạn sau 180s nên danh sách Cố vấn online luôn chính xác ([helpers.ts](file:///d:/VIC%20hackathon/server/src/synapse/helpers.ts)).
+  1. **Quản lý phiên đăng nhập & thu hồi tức thì (`unimentor:session:<jti>`, TTL `86400s`):** Khi sinh viên đăng nhập, backend lưu `jti` vào Faststore. Mỗi request đều kiểm tra `faststore.exists(...)`. Khi bấm **Đăng xuất**, key bị xóa ngay → JWT cũ lập tức mất hiệu lực (`401 SESSION_EXPIRED`) dù chưa hết hạn 24h! ([auth.routes.ts](backend/src/routes/auth.routes.ts), [middleware/auth.ts](backend/src/middleware/auth.ts)).
+  2. **Trạng thái Cố vấn trực tuyến SOS (`unimentor:presence:mentor:<userId>`, TTL `180s`):** Trình duyệt gửi heartbeat mỗi 90s; nếu Cố vấn tắt máy hoặc mất mạng, key tự hết hạn sau 180s nên danh sách Cố vấn online luôn chính xác ([helpers.ts](backend/src/synapse/helpers.ts)).
   3. **Khóa phân tán chống trùng lặp (`lockAcquire` / `lockRelease`):**
-     - **SOS 15 phút (`unimentor-sos-claim-<ticketId>`, `waitMs: 0`):** Nếu 2 Cố vấn cùng nhấn "Tiếp nhận phiên" tại đúng 1 mili-giây, chỉ người lấy khóa đầu tiên nhận `acquired: true` (`200 OK`), người thứ hai nhận `acquired: false` (`409 ALREADY_CLAIMED`) ngay lập tức ([sos.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/sos.routes.ts)).
-     - **Đặt lịch 1–1 (`unimentor-slot-book-<key>`, `waitMs: 2000`):** Chống 2 Học viên đặt trùng cùng một khung giờ ([bookings.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/bookings.routes.ts)).
-  4. **Bộ nhớ đệm AI Matching (`unimentor:cache:match:<hash>`, TTL `120s`):** Truy vấn nhu cầu giống nhau trả kết quả tức thì không tốn thêm lượt gọi LLM ([ai.service.ts](file:///d:/VIC%20hackathon/server/src/services/ai.service.ts)).
+     - **SOS 15 phút (`unimentor-sos-claim-<ticketId>`, `waitMs: 0`):** Nếu 2 Cố vấn cùng nhấn "Tiếp nhận phiên" tại đúng 1 mili-giây, chỉ người lấy khóa đầu tiên nhận `acquired: true` (`200 OK`), người thứ hai nhận `acquired: false` (`409 ALREADY_CLAIMED`) ngay lập tức ([sos.routes.ts](backend/src/routes/sos.routes.ts)).
+     - **Đặt lịch 1–1 (`unimentor-slot-book-<key>`, `waitMs: 2000`):** Chống 2 Học viên đặt trùng cùng một khung giờ ([bookings.routes.ts](backend/src/routes/bookings.routes.ts)).
+  4. **Bộ nhớ đệm AI Matching (`unimentor:cache:match:<hash>`, TTL `120s`):** Truy vấn nhu cầu giống nhau trả kết quả tức thì không tốn thêm lượt gọi LLM ([ai.service.ts](backend/src/services/ai.service.ts)).
 
 ---
 
@@ -126,7 +126,7 @@ flowchart TB
      - Nhập vai Cố vấn trả lời dựa trên đoạn CV trích xuất (**Mentor AI Twin 24/7**).
      - Đọc lịch sử chat buổi cố vấn 1–1 và xuất JSON Checklist có hạn hoàn thành (**Auto-Roadmap**).
   3. **`inference.route(input, choices, instruction)`** (`/v1/inference/decision/route`): Bộ định tuyến phân loại ngữ nghĩa **Decision-2.0** phân biệt giữa `ai_twin_sufficient` (AI giải đáp đủ) và `book_real_mentor` (cần gặp Cố vấn 1–1 như thẩm định mã nguồn, đánh giá CV, phỏng vấn thử) kèm chỉ số `confidence`.
-- **Vị trí trong mã nguồn:** [server/src/services/ai.service.ts](file:///d:/VIC%20hackathon/server/src/services/ai.service.ts).
+- **Vị trí trong mã nguồn:** [backend/src/services/ai.service.ts](backend/src/services/ai.service.ts).
 - **Kinh nghiệm thực tế đã tối ưu:** Mô hình LLM mặc định của SynapseOne (`baidu/ernie-5.5-flash-preview:free`) là **reasoning model** (sinh token suy luận `message.reasoning` trước `message.content`), vì vậy hàm `callInferenceChat()` đặt `max_tokens` rộng (`1200–1800`) kèm 1 lần tự thử lại và fallback có căn cứ để không bao giờ gián đoạn khi demo.
 
 ---
@@ -136,26 +136,26 @@ flowchart TB
 - **SDK & Endpoint đã dùng:**
   - `client.search.reindex([COLLECTIONS.USERS, COLLECTIONS.KNOWLEDGE_CHUNKS])` — tự động đánh chỉ mục lại ngay khi Admin phê duyệt Cố vấn mới.
   - `client.search.hybrid(needText, { collections: [...], limit: 10 })` — bổ trợ cùng Vector Search trong `matchTopMentors()` để những từ khóa chuyên ngành như `React`, `SQL`, `Figma`, `IELTS` luôn đạt điểm cao.
-- **Vị trí trong mã nguồn:** [server/src/services/ai.service.ts](file:///d:/VIC%20hackathon/server/src/services/ai.service.ts).
+- **Vị trí trong mã nguồn:** [backend/src/services/ai.service.ts](backend/src/services/ai.service.ts).
 
 ---
 
 ### Dịch vụ 8: SynapseOCS (Object Cloud Storage)
 - **Bản chất (so sánh thực tế):** Giống **Amazon S3 / Google Cloud Storage** lưu trữ tệp nhị phân theo `bucket` và `key`.
 - **SDK & Endpoint đã dùng:**
-  - `ocs.headBucket` / `ocs.createBucket('unimentor-files', { quotaBytes: 512 MiB })` trong [bootstrap.ts](file:///d:/VIC%20hackathon/server/src/synapse/bootstrap.ts).
-  - `ocs.putObject(bucket, key, buffer, { contentType })` trong [helpers.ts](file:///d:/VIC%20hackathon/server/src/synapse/helpers.ts) — dùng cho 3 mục đích:
+  - `ocs.headBucket` / `ocs.createBucket('unimentor-files', { quotaBytes: 512 MiB })` trong [bootstrap.ts](backend/src/synapse/bootstrap.ts).
+  - `ocs.putObject(bucket, key, buffer, { contentType })` trong [helpers.ts](backend/src/synapse/helpers.ts) — dùng cho 3 mục đích:
     - CV / tài liệu ứng tuyển Mentor (`mentor-cv/<userId>/...`)
     - Tệp/ảnh đính kèm trong Chat 1–1 (`booking-chat/<bookingId>/...`) và Chat SOS (`sos-chat/<ticketId>/...`)
     - Tài liệu học tập chờ Admin kiểm duyệt (`content-docs/...`)
-  - `ocs.headObject` / `ocs.getObject` / `ocs.presign` trong [files.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/files.routes.ts) (`GET /api/files/*`) để stream tệp an toàn về trình duyệt.
+  - `ocs.headObject` / `ocs.getObject` / `ocs.presign` trong [files.routes.ts](backend/src/routes/files.routes.ts) (`GET /api/files/*`) để stream tệp an toàn về trình duyệt.
 
 ---
 
 ### Dịch vụ 9: SynapseStream (Event Streaming Realtime)
 - **Bản chất (so sánh thực tế):** Giống **Apache Kafka / Redis Streams** — nhật ký sự kiện nối tiếp (append-only) đọc theo con trỏ `fromId`.
 - **4 Topics đã tạo:** `unimentor-sos-events`, `unimentor-chat-events`, `unimentor-booking-events`, `unimentor-notification-events`.
-- **Cơ chế cầu nối Realtime lai (Hybrid Stream → SSE)** trong [server/src/synapse/realtime.ts](file:///d:/VIC%20hackathon/server/src/synapse/realtime.ts):
+- **Cơ chế cầu nối Realtime lai (Hybrid Stream → SSE)** trong [backend/src/synapse/realtime.ts](backend/src/synapse/realtime.ts):
   1. Khi phát sự kiện (`publishRealtimeEvent`), backend vừa ghi lên `client.stream.publish(topic, payload)` (lưu vết bền vững trên cloud), vừa đẩy trực tiếp tới các trình duyệt đang mở kết nối **Server-Sent Events (`EventSource`)** qua `/api/system/realtime` với độ trễ gần `0ms`.
   2. Vòng lặp `startSynapseStreamTailer()` (chu kỳ `4000ms` kèm backoff khi gặp `429`) liên tục đọc `stream.read(topic, { fromId })` và khử trùng bằng `seenEventIds`, giúp đồng bộ cả sự kiện phát từ instance khác hoặc từ CLI/Workflow.
 - **Các loại sự kiện realtime đang chạy:** `SOS_CREATED`, `SOS_WAITING`, `SOS_REDISPATCHED`, `SOS_CLAIMED`, `SOS_RESOLVED`, `CHAT_MESSAGE`, `BOOKING_CREATED`, `BOOKING_UPDATED`, `BOOKING_COMPLETED`, `MENTOR_SCHEDULE_UPDATED`, `NOTIFICATION_NEW`, `MENTOR_APPLICATION_NEW`.
@@ -165,14 +165,14 @@ flowchart TB
 ### Dịch vụ 10: SynapseQueue + SynapseFlow (Human Tasks) + SynapseNotifications
 Ba dịch vụ này tạo nên **trục tự động hóa hậu cần (Automation & Audit)** của Unimentor:
 
-1. **SynapseQueue** ([bookings.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/bookings.routes.ts) & [workers.ts](file:///d:/VIC%20hackathon/server/src/synapse/workers.ts)):
+1. **SynapseQueue** ([bookings.routes.ts](backend/src/routes/bookings.routes.ts) & [workers.ts](backend/src/synapse/workers.ts)):
    - Khi Cố vấn chuyển buổi hẹn sang `COMPLETED`, backend đẩy một thông điệp hẹn trễ (`delaySeconds: 45` để demo nhanh, `dedupeKey` chống trùng) vào hàng đợi `unimentor-roadmap-reminders` qua `queue.publish(...)`.
    - Worker chạy nền `startRoadmapReminderWorker()` gọi `queue.consume(...)` mỗi 12s; nếu Học viên vẫn còn hạng mục chưa hoàn thành, worker tự gửi thông báo nhắc nhở rồi gọi `queue.ack(receipt)` (hoặc `queue.nack({ requeue: true })` nếu lỗi tạm thời — bảo đảm **at-least-once delivery**).
-2. **SynapseFlow & Human Tasks** ([bootstrap.ts](file:///d:/VIC%20hackathon/server/src/synapse/bootstrap.ts), [mentors.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/mentors.routes.ts), [admin.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/admin.routes.ts), [bookings.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/bookings.routes.ts)):
+2. **SynapseFlow & Human Tasks** ([bootstrap.ts](backend/src/synapse/bootstrap.ts), [mentors.routes.ts](backend/src/routes/mentors.routes.ts), [admin.routes.ts](backend/src/routes/admin.routes.ts), [bookings.routes.ts](backend/src/routes/bookings.routes.ts)):
    - Khi sinh viên nộp hồ sơ làm Cố vấn → `workflow.createHumanTask(...)` tạo tác vụ phê duyệt bền vững.
    - Khi Quản trị viên duyệt/từ chối → `workflow.completeHumanTask(...)` hoặc `workflow.rejectHumanTask(...)` lưu dấu vết kiểm toán.
    - Khi hoàn tất buổi cố vấn 1–1 → `workflow.executeWorkflow(wfId, payload)` kích hoạt quy trình `unimentor-post-session-roadmap`.
-3. **SynapseNotifications** ([notifications.ts](file:///d:/VIC%20hackathon/server/src/synapse/notifications.ts)):
+3. **SynapseNotifications** ([notifications.ts](backend/src/synapse/notifications.ts)):
    - Khởi tạo sẵn 3 template trong `bootstrap.ts` (`createTemplate`).
    - Mọi sự kiện quan trọng đi qua `sendAppNotification()` gồm 3 bước: gửi outbox `notifications.send({ channels: ['log'], idempotencyKey })` → lưu bản ghi vào `unimentor_app_notifications` (hiển thị tại chuông thông báo) → phát `NOTIFICATION_NEW` qua `SynapseStream` (hiển thị Toast trực tiếp).
 
@@ -243,12 +243,12 @@ sequenceDiagram
 
 | Tính năng / Yêu cầu | Dịch vụ SynapseOne cốt lõi | Tệp Backend chính | Tệp kiểm thử chứng minh |
 |---|---|---|---|
-| **Khởi tạo & Sức khỏe cụm** | Gateway, IAM, Base, OCS, Stream, Queue, Flow, Notifications | [client.ts](file:///d:/VIC%20hackathon/server/src/synapse/client.ts), [bootstrap.ts](file:///d:/VIC%20hackathon/server/src/synapse/bootstrap.ts), [system.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/system.routes.ts) | [synapse.integration.test.ts](file:///d:/VIC%20hackathon/server/tests/synapse.integration.test.ts) (Test 1) |
-| **A. Xác thực & Duyệt Mentor** | Base, Faststore (Session TTL), OCS, Flow (Human Tasks), Notifications | [auth.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/auth.routes.ts), [mentors.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/mentors.routes.ts), [admin.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/admin.routes.ts) | [unit.test.ts](file:///d:/VIC%20hackathon/server/tests/unit.test.ts) (1–2), [api.e2e.test.ts](file:///d:/VIC%20hackathon/server/tests/api.e2e.test.ts) (Test 2, 3, 8) |
-| **B. AI Matching & AI Twin 24/7** | Inference (Embed + Chat + Decision), Base Vector Search, Search Hybrid, Faststore Cache | [ai.service.ts](file:///d:/VIC%20hackathon/server/src/services/ai.service.ts), [mentors.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/mentors.routes.ts) | [synapse.integration.test.ts](file:///d:/VIC%20hackathon/server/tests/synapse.integration.test.ts) (Test 8), [api.e2e.test.ts](file:///d:/VIC%20hackathon/server/tests/api.e2e.test.ts) (Test 4) |
-| **C. SOS 15 phút chống trùng** | Faststore (Lock + Presence), Base (`ifVersion`), Stream, OCS, Notifications | [sos.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/sos.routes.ts), [helpers.ts](file:///d:/VIC%20hackathon/server/src/synapse/helpers.ts), [realtime.ts](file:///d:/VIC%20hackathon/server/src/synapse/realtime.ts) | [synapse.integration.test.ts](file:///d:/VIC%20hackathon/server/tests/synapse.integration.test.ts) (Test 2, 3, 5), [api.e2e.test.ts](file:///d:/VIC%20hackathon/server/tests/api.e2e.test.ts) (Test 5) |
-| **D. Lịch tuần 1–1, Chat OCS & Auto-Roadmap** | Base, Faststore Lock, OCS, Stream, Inference, Queue, Flow, Notifications | [schedule.service.ts](file:///d:/VIC%20hackathon/server/src/services/schedule.service.ts), [bookings.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/bookings.routes.ts), [workers.ts](file:///d:/VIC%20hackathon/server/src/synapse/workers.ts), [files.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/files.routes.ts) | [unit.test.ts](file:///d:/VIC%20hackathon/server/tests/unit.test.ts) (4), [synapse.integration.test.ts](file:///d:/VIC%20hackathon/server/tests/synapse.integration.test.ts) (Test 4, 6, 9), [api.e2e.test.ts](file:///d:/VIC%20hackathon/server/tests/api.e2e.test.ts) (Test 6, 7) |
-| **E. Cây gia phả tri thức** | Base Property Graph (`nodes`, `edges`, `query`, `stats`) | [graph.service.ts](file:///d:/VIC%20hackathon/server/src/services/graph.service.ts), [graph.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/graph.routes.ts) | [synapse.integration.test.ts](file:///d:/VIC%20hackathon/server/tests/synapse.integration.test.ts) (Test 7), [api.e2e.test.ts](file:///d:/VIC%20hackathon/server/tests/api.e2e.test.ts) (Test 9) |
+| **Khởi tạo & Sức khỏe cụm** | Gateway, IAM, Base, OCS, Stream, Queue, Flow, Notifications | [client.ts](backend/src/synapse/client.ts), [bootstrap.ts](backend/src/synapse/bootstrap.ts), [system.routes.ts](backend/src/routes/system.routes.ts) | [synapse.integration.test.ts](backend/tests/synapse.integration.test.ts) (Test 1) |
+| **A. Xác thực & Duyệt Mentor** | Base, Faststore (Session TTL), OCS, Flow (Human Tasks), Notifications | [auth.routes.ts](backend/src/routes/auth.routes.ts), [mentors.routes.ts](backend/src/routes/mentors.routes.ts), [admin.routes.ts](backend/src/routes/admin.routes.ts) | [unit.test.ts](backend/tests/unit.test.ts) (1–2), [api.e2e.test.ts](backend/tests/api.e2e.test.ts) (Test 2, 3, 8) |
+| **B. AI Matching & AI Twin 24/7** | Inference (Embed + Chat + Decision), Base Vector Search, Search Hybrid, Faststore Cache | [ai.service.ts](backend/src/services/ai.service.ts), [mentors.routes.ts](backend/src/routes/mentors.routes.ts) | [synapse.integration.test.ts](backend/tests/synapse.integration.test.ts) (Test 8), [api.e2e.test.ts](backend/tests/api.e2e.test.ts) (Test 4) |
+| **C. SOS 15 phút chống trùng** | Faststore (Lock + Presence), Base (`ifVersion`), Stream, OCS, Notifications | [sos.routes.ts](backend/src/routes/sos.routes.ts), [helpers.ts](backend/src/synapse/helpers.ts), [realtime.ts](backend/src/synapse/realtime.ts) | [synapse.integration.test.ts](backend/tests/synapse.integration.test.ts) (Test 2, 3, 5), [api.e2e.test.ts](backend/tests/api.e2e.test.ts) (Test 5) |
+| **D. Lịch tuần 1–1, Chat OCS & Auto-Roadmap** | Base, Faststore Lock, OCS, Stream, Inference, Queue, Flow, Notifications | [schedule.service.ts](backend/src/services/schedule.service.ts), [bookings.routes.ts](backend/src/routes/bookings.routes.ts), [workers.ts](backend/src/synapse/workers.ts), [files.routes.ts](backend/src/routes/files.routes.ts) | [unit.test.ts](backend/tests/unit.test.ts) (4), [synapse.integration.test.ts](backend/tests/synapse.integration.test.ts) (Test 4, 6, 9), [api.e2e.test.ts](backend/tests/api.e2e.test.ts) (Test 6, 7) |
+| **E. Cây gia phả tri thức** | Base Property Graph (`nodes`, `edges`, `query`, `stats`) | [graph.service.ts](backend/src/services/graph.service.ts), [graph.routes.ts](backend/src/routes/graph.routes.ts) | [synapse.integration.test.ts](backend/tests/synapse.integration.test.ts) (Test 7), [api.e2e.test.ts](backend/tests/api.e2e.test.ts) (Test 9) |
 
 ---
 
@@ -284,9 +284,9 @@ sequenceDiagram
 
 ## 6. Lộ trình tự học 30 phút để làm chủ hoàn toàn bài thi
 
-1. **10 phút đầu — Nắm luồng kết nối hạ tầng:** Đọc [client.ts](file:///d:/VIC%20hackathon/server/src/synapse/client.ts), [bootstrap.ts](file:///d:/VIC%20hackathon/server/src/synapse/bootstrap.ts) và [helpers.ts](file:///d:/VIC%20hackathon/server/src/synapse/helpers.ts).
+1. **10 phút đầu — Nắm luồng kết nối hạ tầng:** Đọc [client.ts](backend/src/synapse/client.ts), [bootstrap.ts](backend/src/synapse/bootstrap.ts) và [helpers.ts](backend/src/synapse/helpers.ts).
 2. **10 phút tiếp — Nắm 3 "át chủ bài" kỹ thuật:**
-   - Đọc hàm `matchTopMentors` và `chatWithMentorTwin` trong [ai.service.ts](file:///d:/VIC%20hackathon/server/src/services/ai.service.ts).
-   - Đọc route `POST /:id/claim` trong [sos.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/sos.routes.ts).
-   - Đọc nhánh `COMPLETED` trong [bookings.routes.ts](file:///d:/VIC%20hackathon/server/src/routes/bookings.routes.ts) cùng [workers.ts](file:///d:/VIC%20hackathon/server/src/synapse/workers.ts) và [graph.service.ts](file:///d:/VIC%20hackathon/server/src/services/graph.service.ts).
+   - Đọc hàm `matchTopMentors` và `chatWithMentorTwin` trong [ai.service.ts](backend/src/services/ai.service.ts).
+   - Đọc route `POST /:id/claim` trong [sos.routes.ts](backend/src/routes/sos.routes.ts).
+   - Đọc nhánh `COMPLETED` trong [bookings.routes.ts](backend/src/routes/bookings.routes.ts) cùng [workers.ts](backend/src/synapse/workers.ts) và [graph.service.ts](backend/src/services/graph.service.ts).
 3. **10 phút cuối — Thực hành chạy kiểm thử và quan sát log:** Chạy lần lượt `npm run test:unit`, `npm run test:synapse`, `npm run test:e2e` để nhìn tận mắt từng dịch vụ SynapseOne phản hồi ra sao.
