@@ -1,8 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import {
   ArrowRight,
-  ArrowUp,
   Bot,
   Calendar,
   CheckCircle2,
@@ -19,7 +18,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { MentorCard } from '../components/MentorCard';
+import { FeaturedMentors } from '../components/FeaturedMentors';
+import { PageScrollEffects, SiteFooter } from '../components/PageExperience';
 import { SynapseStatusModal } from '../components/SynapseStatusModal';
 import { TiltCard } from '../components/TiltCard';
 import { useAuth } from '../context/AuthContext';
@@ -202,6 +202,8 @@ const FAQS = [
 
 export const LandingPage: React.FC = () => {
   const { user, systemStatus } = useAuth();
+  const location = useLocation();
+  const scrollRootRef = useRef<HTMLDivElement>(null);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [openFaq, setOpenFaq] = useState<number>(0);
   const [synapseModal, setSynapseModal] = useState(false);
@@ -211,6 +213,19 @@ export const LandingPage: React.FC = () => {
       .then((res) => setOverview(res))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const sectionId = decodeURIComponent(location.hash.slice(1));
+    if (!sectionId) return;
+
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById(sectionId)?.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        block: 'start',
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [location.hash, location.pathname]);
 
   const stats = overview?.stats || {
     mentorCount: 6,
@@ -224,7 +239,8 @@ export const LandingPage: React.FC = () => {
   const reviews = (overview?.recentReviews || []).slice(0, 2);
 
   return (
-    <div id="top" className="relative min-h-screen w-full max-w-full overflow-x-clip bg-canvas text-ink">
+    <div ref={scrollRootRef} id="top" className="relative min-h-screen w-full max-w-full overflow-x-clip bg-canvas text-ink">
+      <PageScrollEffects rootRef={scrollRootRef} topOffset={72} />
       {/* Header */}
       <header className="sticky top-0 z-40 border-b border-stroke bg-surface">
         <div className="mx-auto flex h-[72px] max-w-[1200px] items-center justify-between gap-3 px-4 sm:px-6">
@@ -306,7 +322,7 @@ export const LandingPage: React.FC = () => {
         <div className="banner-scrim pointer-events-none absolute inset-0" />
 
         <div className="relative z-10 mx-auto max-w-[1200px] px-4 sm:px-6">
-          <div className="max-w-2xl">
+          <div className="max-w-2xl" data-scroll-reveal>
             <div className="inline-flex items-center gap-2 rounded-full border border-primary-500 bg-primary-700 px-3.5 py-1.5 text-xs font-semibold text-stroke">
               <span className="h-2 w-2 rounded-full bg-accent-400" />
               <span>Nền tảng Cố vấn học tập 1–1 & AI cho sinh viên</span>
@@ -351,7 +367,7 @@ export const LandingPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="mt-8 flex justify-center">
+          <div className="mt-8 flex justify-center" data-scroll-reveal>
             <a
               href="#problems"
               aria-label="Cuộn xuống"
@@ -372,8 +388,13 @@ export const LandingPage: React.FC = () => {
               { value: stats.memberCount, label: 'Thành viên tham gia' },
               { value: stats.sessionsCompleted, label: 'Buổi tư vấn hoàn thành' },
               { value: stats.avgRating.toFixed(2), label: 'Điểm hài lòng trung bình' },
-            ].map((item) => (
-              <div key={item.label} className="text-center px-4">
+            ].map((item, index) => (
+              <div
+                key={item.label}
+                data-scroll-reveal
+                style={{ transitionDelay: `${index * 80}ms` }}
+                className="text-center px-4"
+              >
                 <p className="text-3xl sm:text-4xl font-extrabold text-primary-800 tabular-nums">{item.value}</p>
                 <p className="mt-1 text-xs font-semibold text-secondary">{item.label}</p>
               </div>
@@ -383,9 +404,9 @@ export const LandingPage: React.FC = () => {
       </section>
 
       {/* 3. 4 Core Pillars (Equal-Height 2x2 3D Grid) */}
-      <section id="problems" className="relative z-10 py-16 px-4 sm:px-6">
+      <section id="problems" className="relative z-10 scroll-mt-[72px] py-16 px-4 sm:px-6">
         <div className="mx-auto max-w-[1200px]">
-          <div className="text-center max-w-xl mx-auto">
+          <div className="text-center max-w-xl mx-auto" data-scroll-reveal>
             <span className="inline-flex items-center rounded-full bg-accent-100 px-3.5 py-1 text-[11px] font-extrabold uppercase tracking-wider text-accent-700">
               Giải pháp cốt lõi
             </span>
@@ -398,77 +419,34 @@ export const LandingPage: React.FC = () => {
           </div>
 
           <div className="mt-10 grid gap-6 md:grid-cols-2 items-stretch">
-            {FEATURES.map((item) => {
+            {FEATURES.map((item, index) => {
               const Icon = item.icon;
               return (
-                <TiltCard
-                  key={item.id}
-                  maxTilt={4}
-                  className="h-full flex flex-col rounded-3xl border border-stroke bg-white p-6"
-                >
-                  <div className="mb-5 flex h-32 items-center justify-center rounded-2xl bg-subtle border border-stroke px-4 shrink-0">
-                    <FeaturePreview kind={item.id} />
-                  </div>
+                <div key={item.id} data-scroll-reveal style={{ transitionDelay: `${index * 90}ms` }} className="h-full">
+                  <TiltCard maxTilt={4} className="h-full flex flex-col rounded-3xl border border-stroke bg-white p-6">
+                    <div className="mb-5 flex h-32 items-center justify-center rounded-2xl bg-subtle border border-stroke px-4 shrink-0">
+                      <FeaturePreview kind={item.id} />
+                    </div>
 
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent-100 text-accent-700">
-                    <Icon className="h-5 w-5" />
-                  </div>
-                  <h3 className="mt-3.5 text-base font-extrabold text-ink">{item.title}</h3>
-                  <p className="mt-1.5 text-xs sm:text-sm text-secondary leading-relaxed line-clamp-2">{item.desc}</p>
-                </TiltCard>
+                    <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent-100 text-accent-700">
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    <h3 className="mt-3.5 text-base font-extrabold text-ink">{item.title}</h3>
+                    <p className="mt-1.5 text-xs sm:text-sm text-secondary leading-relaxed line-clamp-2">{item.desc}</p>
+                  </TiltCard>
+                </div>
               );
             })}
           </div>
         </div>
       </section>
 
-      {/* 4. Featured Mentors Symmetrical 3x2 Grid */}
-      <section id="mentors" className="relative z-10 border-y border-stroke bg-surface py-16 px-4 sm:px-6">
-        <div className="mx-auto max-w-[1200px]">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <span className="inline-flex items-center rounded-full bg-accent-100 px-3.5 py-1 text-[11px] font-extrabold uppercase tracking-wider text-accent-700">
-                Đội ngũ cố vấn
-              </span>
-              <h2 className="mt-2.5 text-2xl sm:text-3xl font-extrabold text-ink">Mentor tiêu biểu</h2>
-              <p className="mt-1 text-xs sm:text-sm text-secondary">
-                Hồ sơ đã xác thực, sẵn sàng hỗ trợ qua AI Twin 24/7 và lịch hẹn 1–1.
-              </p>
-            </div>
-
-            <Link
-              to={user ? '/' : '/login'}
-              className="inline-flex items-center gap-1.5 rounded-2xl border border-primary-800 bg-white px-4 py-2.5 text-xs font-bold text-primary-800 hover:bg-primary-800 hover:text-white transition"
-            >
-              Xem tất cả Mentor <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-
-          {featuredMentors.length === 0 ? (
-            <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              {[1, 2, 3].map((n) => (
-                <div key={n} className="h-96 animate-pulse rounded-3xl border border-stroke bg-white" />
-              ))}
-            </div>
-          ) : (
-            <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3 items-stretch">
-              {featuredMentors.map((mentor) => (
-                <MentorCard
-                  key={mentor.id}
-                  mentor={mentor}
-                  to={user ? `/mentors/${mentor.id}` : '/login'}
-                  ctaLabel={user ? 'Xem hồ sơ & AI Twin' : 'Đăng nhập để kết nối'}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
+      <FeaturedMentors mentors={featuredMentors} signedIn={Boolean(user)} />
 
       {/* 5. 4-Step Process (Equal-Height 3D Cards) */}
-      <section id="process" className="relative z-10 py-16 px-4 sm:px-6">
+      <section id="process" className="relative z-10 scroll-mt-[72px] py-16 px-4 sm:px-6">
         <div className="mx-auto max-w-[1200px]">
-          <div className="text-center max-w-lg mx-auto">
+          <div className="text-center max-w-lg mx-auto" data-scroll-reveal>
             <span className="inline-flex items-center rounded-full bg-accent-50 border border-accent-200 px-3.5 py-1 text-[11px] font-extrabold uppercase tracking-wider text-accent-700">
               Chỉ 4 bước
             </span>
@@ -480,23 +458,21 @@ export const LandingPage: React.FC = () => {
 
           <div className="relative mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4 items-stretch">
             <div className="hidden lg:block absolute top-14 left-[12%] right-[12%] border-t-2 border-dashed border-stroke-strong z-0" />
-            {STEPS.map((st) => {
+            {STEPS.map((st, index) => {
               const StepIcon = st.icon;
               return (
-                <TiltCard
-                  key={st.num}
-                  maxTilt={5}
-                  className="z-10 h-full flex flex-col items-center rounded-3xl border border-stroke bg-white p-6 text-center"
-                >
-                  <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-800 text-accent-400 ring-4 ring-canvas">
-                    <StepIcon className="h-6 w-6" />
-                    <span className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-primary-800 text-[11px] font-extrabold text-white border-2 border-accent-400 shadow-sm">
-                      {st.num}
-                    </span>
-                  </div>
-                  <h3 className="mt-4 text-sm font-extrabold text-ink">{st.title}</h3>
-                  <p className="mt-2 text-xs text-secondary leading-relaxed">{st.desc}</p>
-                </TiltCard>
+                <div key={st.num} data-scroll-reveal style={{ transitionDelay: `${index * 90}ms` }} className="z-10 h-full">
+                  <TiltCard maxTilt={5} className="h-full flex flex-col items-center rounded-3xl border border-stroke bg-white p-6 text-center">
+                    <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-800 text-accent-400 ring-4 ring-canvas">
+                      <StepIcon className="h-6 w-6" />
+                      <span className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-primary-800 text-[11px] font-extrabold text-white border-2 border-accent-400 shadow-sm">
+                        {st.num}
+                      </span>
+                    </div>
+                    <h3 className="mt-4 text-sm font-extrabold text-ink">{st.title}</h3>
+                    <p className="mt-2 text-xs text-secondary leading-relaxed">{st.desc}</p>
+                  </TiltCard>
+                </div>
               );
             })}
           </div>
@@ -504,14 +480,14 @@ export const LandingPage: React.FC = () => {
       </section>
 
       {/* 6. Testimonials + Concise FAQ */}
-      <section id="faq" className="relative z-10 border-t border-stroke bg-surface py-16 px-4 sm:px-6">
+      <section id="faq" className="relative z-10 scroll-mt-[72px] border-t border-stroke bg-surface py-16 px-4 sm:px-6">
         <div className="mx-auto max-w-[1200px] grid gap-10 lg:grid-cols-12 items-start">
           {/* Reviews */}
           <div className="lg:col-span-5 space-y-4">
             <span className="inline-flex items-center rounded-full bg-white border border-stroke px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-primary-800">
               Phản hồi thực tế
             </span>
-            <h2 className="text-2xl font-extrabold text-ink">Chia sẻ từ Mentee</h2>
+            <h2 data-scroll-reveal className="text-2xl font-extrabold text-ink">Chia sẻ từ Mentee</h2>
             <div className="space-y-4">
               {(reviews.length > 0
                 ? reviews
@@ -527,28 +503,30 @@ export const LandingPage: React.FC = () => {
                         'Chị Hân góp ý bố cục rất rõ ràng và hướng dẫn chuyển thẳng sang Tailwind CSS, giao diện đồ án gọn đẹp hẳn!',
                     },
                   ]
-              ).map((r) => (
-                <TiltCard key={r.id} maxTilt={3.5} className="rounded-3xl border border-stroke bg-white p-5">
-                  <div className="flex items-center gap-1 text-amber-400">
-                    {Array.from({ length: r.rating }).map((_, i) => (
-                      <Star key={i} className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
-                    ))}
-                  </div>
-                  <p className="mt-2.5 text-xs sm:text-sm text-ink leading-relaxed line-clamp-3">“{r.comment}”</p>
-                  <div className="mt-4 flex items-center justify-between border-t border-primary-50 pt-3 text-xs">
-                    <div className="flex items-center gap-2">
-                      <img
-                        src={getUserAvatar({ studentId: r.menteeStudentId })}
-                        alt={r.menteeName}
-                        className="h-7 w-7 rounded-full object-cover object-top border border-stroke"
-                      />
-                      <span className="font-bold text-ink">
-                        {r.menteeName} <span className="font-mono text-[11px] text-muted">· {r.menteeStudentId}</span>
-                      </span>
+              ).map((r, index) => (
+                <div key={r.id} data-scroll-reveal style={{ transitionDelay: `${index * 90}ms` }}>
+                  <TiltCard maxTilt={3.5} className="rounded-3xl border border-stroke bg-white p-5">
+                    <div className="flex items-center gap-1 text-amber-400">
+                      {Array.from({ length: r.rating }).map((_, i) => (
+                        <Star key={i} className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                      ))}
                     </div>
-                    <span className="font-semibold text-primary-800">{r.mentorName}</span>
-                  </div>
-                </TiltCard>
+                    <p className="mt-2.5 text-xs sm:text-sm text-ink leading-relaxed line-clamp-3">“{r.comment}”</p>
+                    <div className="mt-4 flex items-center justify-between border-t border-primary-50 pt-3 text-xs">
+                      <div className="flex items-center gap-2">
+                        <img
+                          src={getUserAvatar({ studentId: r.menteeStudentId })}
+                          alt={r.menteeName}
+                          className="h-7 w-7 rounded-full object-cover object-top border border-stroke"
+                        />
+                        <span className="font-bold text-ink">
+                          {r.menteeName} <span className="font-mono text-[11px] text-muted">· {r.menteeStudentId}</span>
+                        </span>
+                      </div>
+                      <span className="font-semibold text-primary-800">{r.mentorName}</span>
+                    </div>
+                  </TiltCard>
+                </div>
               ))}
             </div>
           </div>
@@ -558,13 +536,15 @@ export const LandingPage: React.FC = () => {
             <span className="inline-flex items-center rounded-full bg-accent-50 border border-accent-200 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-accent-700">
               Giải đáp nhanh
             </span>
-            <h2 className="text-2xl font-extrabold text-ink">Câu hỏi thường gặp</h2>
+            <h2 data-scroll-reveal className="text-2xl font-extrabold text-ink">Câu hỏi thường gặp</h2>
             <div className="space-y-3">
               {FAQS.map((item, idx) => {
                 const isOpen = openFaq === idx;
                 return (
                   <div
                     key={item.q}
+                    data-scroll-reveal
+                    style={{ transitionDelay: `${idx * 75}ms` }}
                     className={`rounded-2xl border bg-white transition ${
                       isOpen ? 'border-primary-800 shadow-md' : 'border-stroke'
                     }`}
@@ -598,7 +578,7 @@ export const LandingPage: React.FC = () => {
 
       {/* 7. Final CTA */}
       <section className="relative z-10 py-14 px-4 sm:px-6">
-        <div className="relative mx-auto max-w-[1200px] overflow-hidden rounded-3xl bg-primary-800 px-6 py-12 sm:px-12 text-center text-white">
+        <div data-scroll-reveal className="relative mx-auto max-w-[1200px] overflow-hidden rounded-3xl bg-primary-800 px-6 py-12 sm:px-12 text-center text-white">
           <div className="relative z-10">
             <h2 className="text-2xl sm:text-3xl font-extrabold">Sẵn sàng kết nối người đồng hành?</h2>
             <p className="mt-2 text-sm text-inverse-secondary max-w-lg mx-auto">
@@ -624,19 +604,7 @@ export const LandingPage: React.FC = () => {
         </div>
       </section>
 
-      {/* 8. Footer */}
-      <footer className="relative z-10 bg-primary-900 text-white">
-        <div className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-inverse-secondary">
-          <div className="flex items-center gap-2 font-extrabold text-sm text-white">
-            <Sparkles className="h-4 w-4 text-accent-400" />
-            <span>Unimentor</span>
-            <span className="font-normal text-inverse-muted">· Nền tảng Mentor AI 1–1 cho sinh viên</span>
-          </div>
-          <a href="#top" className="inline-flex items-center gap-1 font-bold hover:text-accent-400 transition">
-            Lên đầu trang <ArrowUp className="h-3.5 w-3.5" />
-          </a>
-        </div>
-      </footer>
+      <SiteFooter onSynapseOpen={() => setSynapseModal(true)} />
 
       <SynapseStatusModal open={synapseModal} onClose={() => setSynapseModal(false)} />
     </div>

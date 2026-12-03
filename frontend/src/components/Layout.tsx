@@ -22,6 +22,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { getUserAvatar } from '../lib/media';
 import { NetworkCanvas } from './NetworkCanvas';
+import { PageScrollEffects, SiteFooter } from './PageExperience';
 import { SynapseStatusModal } from './SynapseStatusModal';
 
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -43,6 +44,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const [mobileMenu, setMobileMenu] = useState(false);
   const accountRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
+  const scrollRootRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -77,8 +79,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const roleLabel = isAdmin ? 'Quản trị viên' : user?.isMentor ? 'Mentor' : 'Mentee';
 
   return (
-    <div className="relative min-h-screen w-full max-w-full overflow-x-clip bg-canvas flex flex-col">
+    <div ref={scrollRootRef} id="app-shell" className="relative min-h-screen w-full max-w-full overflow-x-clip bg-canvas flex flex-col">
       <NetworkCanvas />
+      <PageScrollEffects rootRef={scrollRootRef} topOffset={68} />
 
       {/* Top Navbar */}
       <header className="sticky top-0 z-40 w-full border-b border-stroke bg-surface">
@@ -470,25 +473,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       {/* Main Content */}
       <main className="relative z-10 mx-auto w-full max-w-7xl min-w-0 flex-1 px-4 py-6 sm:px-6">{children}</main>
 
-      {/* Footer */}
-      <footer className="relative z-10 border-t border-stroke bg-white/80 py-4 text-center text-xs text-secondary backdrop-blur-sm">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 sm:px-6">
-          <span>
-            <strong className="text-primary-800">Unimentor</strong> · Next-Gen AI Mentorship Platform (VIC Hackathon MVP)
-          </span>
-          <div className="flex items-center gap-4">
-            <Link to="/welcome" className="font-semibold text-secondary hover:text-primary-800">
-              Trang giới thiệu
-            </Link>
-            <button
-              onClick={() => setSynapseOpen(true)}
-              className="font-semibold text-primary-800 hover:text-accent-700 transition"
-            >
-              Kiến trúc 10 dịch vụ SynapseOne ↗
-            </button>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter onSynapseOpen={() => setSynapseOpen(true)} />
 
       {/* Live Toast Stack */}
       <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 w-[calc(100vw-2rem)] sm:w-full max-w-sm pointer-events-none">
