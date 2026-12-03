@@ -53,9 +53,11 @@ export const SessionsPage: React.FC = () => {
   const [loadingSchedule, setLoadingSchedule] = useState(false);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [calendarCollapsed, setCalendarCollapsed] = useState(false);
-  const bookingsSectionRef = useRef<HTMLDivElement>(null);
-
   const [activeBookingId, setActiveBookingId] = useState(searchParams.get('booking') || '');
+  const [bookingInfoOpen, setBookingInfoOpen] = useState(false);
+  const panelCloseRef = useRef<HTMLButtonElement>(null);
+  const chatPanelRef = useRef<HTMLDivElement>(null);
+  const skipFocusRestoreRef = useRef(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [chatText, setChatText] = useState('');
   const [chatFile, setChatFile] = useState<File | null>(null);
@@ -165,6 +167,27 @@ export const SessionsPage: React.FC = () => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
+  useEffect(() => {
+    if (!bookingInfoOpen) return;
+
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const frame = window.requestAnimationFrame(() => panelCloseRef.current?.focus());
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setBookingInfoOpen(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', closeOnEscape);
+      if (skipFocusRestoreRef.current) skipFocusRestoreRef.current = false;
+      else previousFocus?.focus();
+    };
+  }, [bookingInfoOpen]);
+
   const handleChangeWeek = (nextOffset: number) => {
     setWeekOffset(nextOffset);
   };
@@ -190,7 +213,18 @@ export const SessionsPage: React.FC = () => {
 
   const handleSelectBookedFromCalendar = (bookingId: string) => {
     setActiveBookingId(bookingId);
-    bookingsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setBookingInfoOpen(true);
+  };
+
+  const handleChatNow = () => {
+    skipFocusRestoreRef.current = true;
+    setBookingInfoOpen(false);
+    window.requestAnimationFrame(() => {
+      chatPanelRef.current?.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        block: 'center',
+      });
+    });
   };
 
   const handleUpdateStatus = async (bookingId: string, status: 'CONFIRMED' | 'REJECTED' | 'COMPLETED') => {
@@ -290,27 +324,6 @@ export const SessionsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <p className="text-[11px] font-semibold text-muted">Không gian cố vấn 1–1</p>
-          <h1 className="text-2xl font-extrabold text-ink flex items-center gap-2.5">
-            <Calendar className="h-6 w-6 text-primary-800" />
-            Lịch hẹn & Phòng trao đổi 1–1
-          </h1>
-          <p className="mt-1 text-xs text-secondary">
-            Quản lý lịch hẹn, trò chuyện trực tiếp kèm tệp đính kèm và xuất lộ trình sau buổi học.
-          </p>
-        </div>
-        <Link
-          to="/roadmaps"
-          className="inline-flex items-center gap-2 rounded-2xl bg-primary-50 border border-stroke-strong px-4 py-2.5 text-xs font-bold text-primary-800 hover:bg-primary-100 transition"
-        >
-          <ListChecks className="h-4 w-4 text-accent-700" />
-          Lộ trình của tôi →
-        </Link>
-      </div>
-
       {/* Synchronized Weekly Google Calendar for both Mentor & Mentee */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -406,7 +419,7 @@ export const SessionsPage: React.FC = () => {
       </section>
 
       {/* Split Panel: Date-Block Bookings List + 1-1 Realtime Chat */}
-      <div ref={bookingsSectionRef} className="grid gap-6 lg:grid-cols-12">
+      <div className="grid gap-6 lg:grid-cols-12">
         {/* LEFT: Bookings List with Underline Tabs + Count Pills */}
         <div className="min-w-0 lg:col-span-5 space-y-4">
           <div className="flex flex-wrap gap-1 border-b border-stroke pb-2">
@@ -595,8 +608,10 @@ export const SessionsPage: React.FC = () => {
         </div>
 
         {/* RIGHT: 1-1 Realtime Chat Room */}
-        <div className="min-w-0 lg:col-span-7">
-          <div className="flex flex-col rounded-3xl border border-stroke bg-white shadow-card overflow-hidden min-h-[580px]">
+        <div ref={chatPanelRef} tabIndex={-1} className="min-w-0 scroll-mt-24 lg:col-span-7">
+          <div
+            className="flex min-h-[580px] w-full flex-col overflow-hidden rounded-3xl border border-stroke bg-white shadow-card"
+          >
             {!activeBooking ? (
               <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
                 <MessageCircle className="h-12 w-12 text-stroke-strong mb-3" />
@@ -756,6 +771,89 @@ export const SessionsPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {bookingInfoOpen && activeBooking && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-slate-900/55 p-4 backdrop-blur-sm sm:p-6"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setBookingInfoOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="booking-info-title"
+            onClick={(event) => event.stopPropagation()}
+            className="w-full max-w-xl overflow-hidden rounded-3xl border border-stroke bg-white shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-stroke px-5 py-4 sm:px-6">
+              <div className="min-w-0">
+                <h2 id="booking-info-title" className="text-lg font-extrabold text-ink">Chi tiết lịch hẹn</h2>
+                <p className="mt-1 text-sm text-secondary">
+                  {activeBooking.mentorId === user?.id
+                    ? `Mentee: ${activeBooking.menteeName}`
+                    : `Mentor: ${activeBooking.mentorName}`}
+                </p>
+              </div>
+              <button
+                ref={panelCloseRef}
+                type="button"
+                onClick={() => setBookingInfoOpen(false)}
+                aria-label="Đóng chi tiết lịch hẹn"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-stroke bg-white text-secondary transition hover:bg-primary-50 hover:text-primary-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5 sm:p-6">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-2xl border border-stroke bg-canvas p-3.5">
+                  <p className="text-[11px] font-semibold text-muted">Ngày & giờ</p>
+                  <p className="mt-1 text-sm font-bold text-ink">{activeBooking.date}</p>
+                  <p className="mt-0.5 inline-flex items-center gap-1.5 text-xs font-semibold text-primary-800">
+                    <Clock className="h-3.5 w-3.5" /> {activeBooking.startTime}–{activeBooking.endTime}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-stroke bg-canvas p-3.5">
+                  <p className="text-[11px] font-semibold text-muted">Trạng thái</p>
+                  <span className={`mt-2 inline-flex rounded-full border px-2.5 py-1 text-xs font-bold ${STATUS_BADGE[activeBooking.status].cls}`}>
+                    {STATUS_BADGE[activeBooking.status].label}
+                  </span>
+                  <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-secondary">
+                    {activeBooking.mode === 'ONLINE' ? <Video className="h-3.5 w-3.5" /> : <MapPin className="h-3.5 w-3.5" />}
+                    {activeBooking.mode === 'ONLINE' ? 'Online' : 'Tại trường'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-stroke bg-white p-4">
+                <p className="text-[11px] font-semibold text-muted">Mục tiêu buổi cố vấn</p>
+                <p className="mt-1.5 text-sm leading-relaxed text-ink">{activeBooking.goal}</p>
+              </div>
+
+              {activeBooking.status === 'PENDING' && (
+                <p className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900">
+                  Lịch hẹn đang chờ Mentor xác nhận. Phòng Chat sẽ mở khi lịch được xác nhận.
+                </p>
+              )}
+              {activeBooking.status === 'REJECTED' && (
+                <p className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-xs leading-relaxed text-rose-800">
+                  Lịch hẹn này đã bị từ chối. Bạn vẫn có thể xem trạng thái ở khu vực Chat bên dưới.
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={handleChatNow}
+                className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary-800 px-5 py-3 text-sm font-bold text-white transition hover:bg-primary-600"
+              >
+                <MessageCircle className="h-4 w-4" /> Chat ngay
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
 
       {/* 1-5 Star Review Modal */}
       {reviewBooking && (

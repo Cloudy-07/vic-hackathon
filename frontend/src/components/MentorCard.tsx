@@ -9,12 +9,14 @@ interface MentorCardProps {
   mentor: PublicUser;
   to?: string;
   ctaLabel?: string;
+  linkTabIndex?: number;
 }
 
 export const MentorCard: React.FC<MentorCardProps> = ({
   mentor,
   to,
   ctaLabel = 'Xem hồ sơ & AI Twin',
+  linkTabIndex,
 }) => {
   const majorInfo = MAJORS[mentor.majorCode];
   const target = to || `/mentors/${mentor.id}`;
@@ -25,7 +27,7 @@ export const MentorCard: React.FC<MentorCardProps> = ({
   return (
     <TiltCard className="h-full min-w-0 flex flex-col overflow-hidden rounded-3xl border border-stroke bg-white">
       {/* Portrait Photo Header (Uniform 224px height, top-focused framing) */}
-      <Link to={target} className="relative block h-56 w-full shrink-0 overflow-hidden bg-primary-50">
+      <Link to={target} tabIndex={linkTabIndex} className="relative block h-56 w-full shrink-0 overflow-hidden bg-primary-50">
         <img
           src={photoUrl}
           alt={mentor.fullName}
@@ -65,6 +67,7 @@ export const MentorCard: React.FC<MentorCardProps> = ({
           <div className="min-w-0">
             <Link
               to={target}
+              tabIndex={linkTabIndex}
               className="block truncate text-base font-extrabold text-ink group-hover:text-primary-800 transition"
             >
               {mentor.fullName}
@@ -124,6 +127,7 @@ export const MentorCard: React.FC<MentorCardProps> = ({
         <div className="mt-auto pt-4">
           <Link
             to={target}
+            tabIndex={linkTabIndex}
             className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-primary-800 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-primary-600 transition"
           >
             <span>{ctaLabel}</span>

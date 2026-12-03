@@ -345,23 +345,19 @@ export const SosPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-2">Chọn lĩnh vực chuyên môn:</label>
-              <div className="flex flex-wrap gap-1.5">
-                {SOS_TAGS.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setTag(t)}
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
-                      tag === t
-                        ? 'bg-primary-800 text-white shadow-sm'
-                        : 'bg-canvas border border-slate-200 text-slate-600 hover:border-accent-300'
-                    }`}
-                  >
-                    {t}
-                  </button>
+              <label htmlFor="sos-tag" className="mb-1 block text-xs font-bold text-slate-700">
+                Chọn lĩnh vực chuyên môn:
+              </label>
+              <select
+                id="sos-tag"
+                value={tag}
+                onChange={(event) => setTag(event.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-canvas/60 px-3.5 py-2.5 text-xs text-ink outline-none transition focus:border-accent-400 focus:bg-white"
+              >
+                {SOS_TAGS.map((option) => (
+                  <option key={option} value={option}>{option}</option>
                 ))}
-              </div>
+              </select>
             </div>
 
             <div>

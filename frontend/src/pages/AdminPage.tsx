@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Bell,
@@ -24,6 +24,7 @@ import { AdminContentTab } from '../components/admin/AdminContentTab';
 import { AdminOverviewTab } from '../components/admin/AdminOverviewTab';
 import { AdminSessionsTab } from '../components/admin/AdminSessionsTab';
 import { AdminUsersTab } from '../components/admin/AdminUsersTab';
+import { PageScrollEffects, SiteFooter } from '../components/PageExperience';
 import { AdminDashboardData, AdminTab } from '../components/admin/adminTypes';
 import { SynapseStatusModal } from '../components/SynapseStatusModal';
 import { useAuth } from '../context/AuthContext';
@@ -66,6 +67,7 @@ export const AdminPage: React.FC = () => {
     logout,
   } = useAuth();
   const navigate = useNavigate();
+  const scrollRootRef = useRef<HTMLDivElement>(null);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -198,17 +200,21 @@ export const AdminPage: React.FC = () => {
 
   if (user?.role !== 'ADMIN') {
     return (
-      <div className="min-h-screen bg-canvas flex items-center justify-center p-6">
-        <div className="max-w-md rounded-3xl border border-rose-200 bg-white p-8 text-center shadow-card">
-          <ShieldCheck className="mx-auto h-12 w-12 text-rose-400 mb-3" />
-          <h1 className="text-base font-extrabold text-ink">Khu vực dành riêng cho Quản trị viên</h1>
-          <p className="mt-1.5 text-xs text-secondary">
-            Vui lòng đăng nhập bằng tài khoản <code className="font-mono">admin@unimentor.edu.vn</code>.
-          </p>
-          <Link to="/" className="mt-5 inline-block rounded-xl bg-primary-800 px-4 py-2 text-xs font-bold text-white">
-            Về trang chính
-          </Link>
+      <div ref={scrollRootRef} id="admin-shell" className="min-h-screen bg-canvas flex flex-col">
+        <PageScrollEffects rootRef={scrollRootRef} topOffset={0} />
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div data-scroll-reveal className="max-w-md rounded-3xl border border-rose-200 bg-white p-8 text-center shadow-card">
+            <ShieldCheck className="mx-auto h-12 w-12 text-rose-400 mb-3" />
+            <h1 className="text-base font-extrabold text-ink">Khu vực dành riêng cho Quản trị viên</h1>
+            <p className="mt-1.5 text-xs text-secondary">
+              Vui lòng đăng nhập bằng tài khoản <code className="font-mono">admin@unimentor.edu.vn</code>.
+            </p>
+            <Link to="/" className="mt-5 inline-block rounded-xl bg-primary-800 px-4 py-2 text-xs font-bold text-white">
+              Về trang chính
+            </Link>
+          </div>
         </div>
+        <SiteFooter />
       </div>
     );
   }
@@ -232,7 +238,8 @@ export const AdminPage: React.FC = () => {
   ];
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-canvas flex text-ink">
+    <div ref={scrollRootRef} id="admin-shell" className="min-h-screen w-full max-w-full overflow-x-clip bg-canvas flex text-ink">
+      <PageScrollEffects rootRef={scrollRootRef} topOffset={64} />
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-40 bg-black/45 backdrop-blur-xs lg:hidden"
@@ -607,6 +614,7 @@ export const AdminPage: React.FC = () => {
             </>
           )}
         </main>
+        <SiteFooter onSynapseOpen={() => setSynapseOpen(true)} />
       </div>
 
       <SynapseStatusModal open={synapseOpen} onClose={() => setSynapseOpen(false)} />
