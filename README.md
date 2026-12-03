@@ -28,11 +28,11 @@ Toàn bộ API được gọi qua Gateway công khai `https://api.synapseone.spa
 ## 2. Kiến trúc thư mục
 
 ```text
-d:\VIC hackathon
+vic-hackathon/
 ├── package.json                 # Script hợp nhất: install:all, seed, dev, build, test
 ├── .env.example                 # Mẫu cấu hình kết nối SynapseOne
 ├── .env                         # Biến môi trường thực tế (điền SYNAPSEONE_API_KEY tại đây)
-├── server/                      # Backend Express + TypeScript + @synapseone/sdk
+├── backend/                      # Backend Express + TypeScript + @synapseone/sdk
 │   ├── src/
 │   │   ├── config/              # env.ts, constants.ts (7 ngành, regex MSV, mapping dịch vụ)
 │   │   ├── synapse/             # client.ts, bootstrap.ts, helpers.ts, realtime.ts, notifications.ts, workers.ts
@@ -44,7 +44,7 @@ d:\VIC hackathon
 │       ├── unit.test.ts                 # Kiểm thử đơn vị (MSSV, mật khẩu/JWT, chunking, lịch tuần)
 │       ├── synapse.integration.test.ts  # Kiểm định trực tiếp toàn bộ 9 nhóm dịch vụ SynapseOne
 │       └── api.e2e.test.ts              # Kiểm định End-to-End luồng HTTP API (A → E + SOS Race Lock)
-└── client/                      # Frontend React 19 + Vite + TypeScript + Tailwind CSS
+└── frontend/                      # Frontend React 19 + Vite + TypeScript + Tailwind CSS
     └── src/
         ├── context/             # AuthContext.tsx (Auth + SSE Stream + Toast + Presence heartbeat)
         ├── components/          # Layout, MentorCard, TiltCard, WeeklyCalendarGrid, SynapseStatusModal, admin/*
@@ -93,6 +93,10 @@ npm run dev
 ```
 - **Giao diện Web:** http://localhost:5175
 - **API Backend:** http://localhost:4200/api/system/status
+
+Trong môi trường phát triển, Vite chuyển các yêu cầu `/api` từ cổng 5175 sang Express ở cổng 4200, bao gồm kết nối realtime SSE.
+
+Để chạy bản build, dùng `npm run build` rồi `npm start` từ thư mục gốc. Express phục vụ API và giao diện đã build từ `frontend/dist` trên cổng 4200. Có thể mở trực tiếp các đường dẫn frontend như `/sessions` trên cùng địa chỉ.
 
 ---
 

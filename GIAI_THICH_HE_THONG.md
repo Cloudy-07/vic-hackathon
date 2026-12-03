@@ -7,9 +7,9 @@ Tài liệu này trình bày chi tiết **kiến trúc tổng thể, hạ tầng
 ## MỤC LỤC
 1. [Bức tranh tổng thể & Kiến trúc 2 tầng](#1-bức-tranh-tổng-thể--kiến-trúc-2-tầng)
 2. [Hiểu về 10 dịch vụ SynapseOne dùng trong dự án](#2-hiểu-về-10-dịch-vụ-synapseone-dùng-trong-dự-án)
-3. [Giải phẫu Backend (`server/src/`)](#3-giải-phẫu-backend-serversrc)
+3. [Giải phẫu Backend (`backend/src/`)](#3-giải-phẫu-backend-backendsrc)
 4. [Giải phẫu 5 luồng nghiệp vụ cốt lõi (End-to-End)](#4-giải-phẫu-5-luồng-nghiệp-vụ-cốt-lõi-end-to-end)
-5. [Giải phẫu Frontend (`client/src/`)](#5-giải-phẫu-frontend-clientsrc)
+5. [Giải phẫu Frontend (`frontend/src/`)](#5-giải-phẫu-frontend-frontendsrc)
 6. [Bộ kiểm thử tự động (Unit · SynapseOne · E2E)](#6-bộ-kiểm-thử-tự-động-unit--synapseone--e2e)
 7. [Các kỹ thuật & Design Pattern trọng yếu](#7-các-kỹ-thuật--design-pattern-trọng-yếu)
 8. [Bộ câu hỏi Vấn đáp Hackathon thường gặp & Gợi ý trả lời](#8-bộ-câu-hỏi-vấn-đáp-hackathon-thường-gặp--gợi-ý-trả-lời)
@@ -73,16 +73,16 @@ Unimentor được thiết kế theo mô hình **Ứng dụng Tầng 2 (Tier-2 A
 
 ---
 
-## 3. Giải phẫu Backend (`server/src/`)
+## 3. Giải phẫu Backend (`backend/src/`)
 
-### 3.1. Cấu hình & Hằng số (`server/src/config/`)
-- **`env.ts`**: Nạp tệp `.env` ở thư mục gốc (`d:\VIC hackathon\.env`), xuất cấu hình chuẩn và kiểm tra chứng thực qua `hasSynapseCredentials()`.
+### 3.1. Cấu hình & Hằng số (`backend/src/config/`)
+- **`env.ts`**: Nạp tệp `.env` ở thư mục gốc (`.env`), xuất cấu hình chuẩn và kiểm tra chứng thực qua `hasSynapseCredentials()`.
 - **`constants.ts`**:
   - `MAJORS`: Định nghĩa 7 chuyên ngành chuẩn (`IT`, `GT`, `DA`, `EF`, `EL`, `DM`, `CE`).
   - `STUDENT_ID_REGEX` & `parseStudentId()`: Kiểm tra định dạng `^(1[5-9]|2[0-6])(IT|GT|DA|EF|EL|DM|CE)(\d{3})$` (VD: `23IT432` → khóa `K23`, ngành `Công nghệ phần mềm`).
   - `COLLECTIONS`, `STREAM_TOPICS`, `QUEUES`, `FASTSTORE_PREFIX`, `SYNAPSE_SERVICE_MAPPING`.
 
-### 3.2. Lớp tích hợp SynapseOne (`server/src/synapse/`)
+### 3.2. Lớp tích hợp SynapseOne (`backend/src/synapse/`)
 - **`client.ts`**: Singleton `getSynapseClient()` + `getBase()` + `ensureSynapseAuth()`.
 - **`bootstrap.ts`**: Khởi tạo idempotent toàn bộ **13 collections SynapseBase**, bucket OCS `unimentor-files`, 4 stream topics, 1 queue, 3 mẫu thông báo và workflow `unimentor-post-session-roadmap` (`0 warnings`).
 - **`helpers.ts`**: Gom tập trung các tiện ích dùng chung cho toàn bộ route:
@@ -102,7 +102,7 @@ Unimentor được thiết kế theo mô hình **Ứng dụng Tầng 2 (Tier-2 A
 - **`services/schedule.service.ts`**: Quản lý lịch tuần kiểu Google Calendar gồm 7 ngày × 9 khung giờ (`63 ô/tuần`), lưu lịch bận theo từng tuần (`mergeMentorWeekBusySlots`) và tự suy diễn khung giờ còn trống cho Học viên (`buildMentorWeeklySchedule`).
 - **`services/graph.service.ts`**: Đồng bộ nút/cạnh `MENTORED` trên `unimentor_graph` và tính thế hệ lan tỏa `F0 → F1 → F2 → F3` bằng thuật toán BFS.
 
-### 3.4. Tầng Tuyến API (`server/src/routes/`)
+### 3.4. Tầng Tuyến API (`backend/src/routes/`)
 - `auth.routes.ts`, `mentors.routes.ts`, `admin.routes.ts`, `sos.routes.ts`, `bookings.routes.ts`, `roadmaps.routes.ts`, `graph.routes.ts`, `files.routes.ts`, `system.routes.ts`.
 
 ---
@@ -137,7 +137,7 @@ Trường hợp 2 — Hết 20 phút chưa có Cố vấn nhận:
 
 ### Luồng D: Đồng bộ lịch tuần 1–1 Mentor ↔ Mentee, Tài liệu PDF & Auto-Roadmap
 1. Cố vấn chọn khung giờ bận trên lưới tuần 7 ngày (`SessionsPage.tsx`); Học viên chọn khung giờ trống trên `MentorDetailPage.tsx` và theo dõi lịch đã đặt trên lưới tuần đồng bộ (`GET /api/bookings/mentee-schedule`). Mọi thao tác đặt, xác nhận, từ chối hay đổi lịch bận đều phát `MENTOR_SCHEDULE_UPDATED` qua **SynapseStream/SSE** để hai phía cập nhật tức thì, đồng thời chống đặt trùng cả phía Cố vấn lẫn Học viên.
-2. Toàn bộ CV, hồ sơ cố vấn và tài liệu học tập được chuẩn hóa **định dạng PDF (.pdf)** (`server/src/utils/pdf.ts`) lưu trên **SynapseOCS** (`application/pdf`) và hiển thị trực tiếp trên trình duyệt qua `/api/files/*`.
+2. Toàn bộ CV, hồ sơ cố vấn và tài liệu học tập được chuẩn hóa **định dạng PDF (.pdf)** (`backend/src/utils/pdf.ts`) lưu trên **SynapseOCS** (`application/pdf`) và hiển thị trực tiếp trên trình duyệt qua `/api/files/*`.
 3. Cố vấn xác nhận (`CONFIRMED`) → mở khóa phòng Chat 1–1 realtime hỗ trợ gửi tài liệu PDF/ảnh. Khi hoàn tất (`COMPLETED`) → **SynapseInference** trích xuất Checklist lộ trình có hạn chót (`unimentor_roadmaps`), **SynapseQueue** hẹn nhắc tiến độ tự động, **SynapseFlow** ghi nhận workflow, **Property Graph** thêm cạnh `MENTORED` và mở biểu mẫu đánh giá 1–5 sao.
 
 ### Luồng E: Cây gia phả tri thức (Mentorship Knowledge Graph)
@@ -145,11 +145,11 @@ Trường hợp 2 — Hết 20 phút chưa có Cố vấn nhận:
 
 ---
 
-## 5. Giải phẫu Frontend (`client/src/`)
+## 5. Giải phẫu Frontend (`frontend/src/`)
 
 - **Hệ thống nhận diện**: Deep Pine Green (`#0A5C36`), Dusty Blossom Rose (`#FF69B4`), nền `#f5f8f7`, font `Be Vietnam Pro` + `JetBrains Mono`, hiệu ứng 3D `TiltCard`, khóa tràn ngang (`overflow-x: clip`).
-- **Tối ưu tải trang**: [App.tsx](file:///d:/VIC%20hackathon/client/src/App.tsx) dùng `React.lazy` + `Suspense` tách gói theo từng trang (gói chính `368 kB`, `~109 kB gzip`), bật `noUnusedLocals` & `noUnusedParameters`.
-- **Cổng Quản trị mô-đun hóa**: [AdminPage.tsx](file:///d:/VIC%20hackathon/client/src/pages/AdminPage.tsx) tách thành 5 thành phần chuyên trách trong `client/src/components/admin/` (`AdminOverviewTab`, `AdminApplicationsTab`, `AdminContentTab`, `AdminUsersTab`, `AdminSessionsTab`), đồng bộ 2 mục điều hướng dành riêng cho Quản trị viên (**Trang chủ** & **Quản lý hệ thống**).
+- **Tối ưu tải trang**: [App.tsx](frontend/src/App.tsx) dùng `React.lazy` + `Suspense` tách gói theo từng trang (gói chính `368 kB`, `~109 kB gzip`), bật `noUnusedLocals` & `noUnusedParameters`.
+- **Cổng Quản trị mô-đun hóa**: [AdminPage.tsx](frontend/src/pages/AdminPage.tsx) tách thành 5 thành phần chuyên trách trong `frontend/src/components/admin/` (`AdminOverviewTab`, `AdminApplicationsTab`, `AdminContentTab`, `AdminUsersTab`, `AdminSessionsTab`), đồng bộ 2 mục điều hướng dành riêng cho Quản trị viên (**Trang chủ** & **Quản lý hệ thống**).
 
 ---
 
@@ -159,9 +159,9 @@ Dự án tích hợp 3 tệp kiểm thử chạy bằng `node:test` gốc của 
 
 | Tệp kiểm thử | Lệnh chạy | Phạm vi xác minh |
 |---|---|---|
-| `server/tests/unit.test.ts` | `npm run test:unit` | Chuẩn hóa MSSV `K15–K26` & 7 ngành, `scrypt`/JWT, ẩn trường nhạy cảm, chunking RAG, lịch tuần 63 ô. |
-| `server/tests/synapse.integration.test.ts` | `npm run test:synapse` | Kiểm định trực tiếp 9 dịch vụ SynapseOne: Gateway/IAM, Base CRUD + `ifVersion` `409`, Faststore KV + Lock, OCS, Stream, Queue, Property Graph, Inference, Notifications & Flow. |
-| `server/tests/api.e2e.test.ts` | `npm run test:e2e` | Kiểm định End-to-End toàn luồng HTTP A → E: Auth + thu hồi phiên Faststore, RBAC, AI Matching + AI Twin, đua tiếp nhận SOS (`200` vs `409`), Đặt lịch → Xác nhận → Chat tệp OCS → Hoàn thành & Auto-Roadmap → Đánh giá 5 sao, Nộp đơn Cố vấn → Admin phê duyệt, và Cây gia phả tri thức. |
+| `backend/tests/unit.test.ts` | `npm run test:unit` | Chuẩn hóa MSSV `K15–K26` & 7 ngành, `scrypt`/JWT, ẩn trường nhạy cảm, chunking RAG, lịch tuần 63 ô. |
+| `backend/tests/synapse.integration.test.ts` | `npm run test:synapse` | Kiểm định trực tiếp 9 dịch vụ SynapseOne: Gateway/IAM, Base CRUD + `ifVersion` `409`, Faststore KV + Lock, OCS, Stream, Queue, Property Graph, Inference, Notifications & Flow. |
+| `backend/tests/api.e2e.test.ts` | `npm run test:e2e` | Kiểm định End-to-End toàn luồng HTTP A → E: Auth + thu hồi phiên Faststore, RBAC, AI Matching + AI Twin, đua tiếp nhận SOS (`200` vs `409`), Đặt lịch → Xác nhận → Chat tệp OCS → Hoàn thành & Auto-Roadmap → Đánh giá 5 sao, Nộp đơn Cố vấn → Admin phê duyệt, và Cây gia phả tri thức. |
 
 Chạy trọn bộ một lệnh: `npm test`.
 

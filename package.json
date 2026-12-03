@@ -4,18 +4,18 @@
   "private": true,
   "description": "Unimentor - Next-Gen AI Mentorship Platform built on SynapseOne Tier-1 PaaS",
   "scripts": {
-    "install:all": "npm install && npm --prefix server install && npm --prefix client install",
-    "dev": "concurrently -n API,WEB -c green,magenta \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
-    "dev:server": "npm --prefix server run dev",
-    "dev:client": "npm --prefix client run dev",
-    "seed": "npm --prefix server run seed",
-    "docs:pdf": "npm --prefix server run docs:pdf",
-    "build": "npm --prefix server run build && npm --prefix client run build",
-    "start": "npm --prefix server run start",
-    "test": "npm --prefix server run test",
-    "test:unit": "npm --prefix server run test:unit",
-    "test:synapse": "npm --prefix server run test:synapse",
-    "test:e2e": "npm --prefix server run test:e2e"
+    "install:all": "npm install && npm --prefix backend install && npm --prefix frontend install",
+    "dev": "concurrently -n API,WEB -c green,magenta \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\"",
+    "dev:server": "npm --prefix backend run dev",
+    "dev:client": "npm --prefix frontend run dev",
+    "seed": "npm --prefix backend run seed",
+    "docs:pdf": "npm --prefix backend run docs:pdf",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "start": "npm --prefix backend run start",
+    "test": "npm --prefix backend run test",
+    "test:unit": "npm --prefix backend run test:unit",
+    "test:synapse": "npm --prefix backend run test:synapse",
+    "test:e2e": "npm --prefix backend run test:e2e"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

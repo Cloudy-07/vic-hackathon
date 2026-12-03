@@ -27,8 +27,8 @@ dist/
 dist-ssr/
 build/
 out/
-server/dist/
-client/dist/
+backend/dist/
+frontend/dist/
 *.tsbuildinfo
 .vite/
 .cache/
